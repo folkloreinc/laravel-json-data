@@ -200,7 +200,8 @@ class JsonDataPathsTest extends JsonDataTestCase
         $offer = new $class(['handle' => 'offer']);
         $offer->data = ['cards' => ['example.com' => null, 'en' => $media], 'blocks' => [['text' => ['a.b' => 'c']]]];
         $offer->save();
-        $this->assertSame(['example.com' => null, 'en' => 'medias://'.$media->id], $this->rawData($offer)['cards']);
+        // MySQL and jsonb reorder the keys of an object
+        $this->assertEquals(['example.com' => null, 'en' => 'medias://'.$media->id], $this->rawData($offer)['cards']);
         $this->assertSame([$media->id], $offer->medias()->pluck('medias.id')->all());
     }
 }
