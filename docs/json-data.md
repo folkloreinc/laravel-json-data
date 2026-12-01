@@ -145,7 +145,7 @@ Json::object(['blocks' => Json::list(blocks())])->additional(false);
 ```
 
 - **The discriminator** is written by the union, first in the stored object: a variant doesn't declare it. Its values are the keys of the variants.
-- **References.** The references of every variant are declared at the union's path (`blocks.*.media`, `blocks.*.blocks.*.media`), and apply wherever a stored object has them, whatever its type. Variants that share a property with the same key declare it once; two variants that give it different options are refused.
+- **References.** The references of a variant are declared at the union's path with a [condition](#paths) on the discriminator (`blocks.*[type=image].media`, `blocks.*[type=stack].blocks.*[type=image].media`): they apply only to the stored objects of that type, so two variants can give the same key different shapes, such as a reference in one and an object in another. An object without a discriminator, or with one that isn't a variant, has no references. Variants that declare a property the same way declare it once, with their values in the condition (`blocks.*[type=image|gallery].media`); variants that give it different options declare it once each.
 - **Nesting** is built down to a depth: a node holds its children from its construction, so a schema can't contain itself. Each level adds its paths.
 - **`JsonData::fill()`** puts an object given for a union into the variant of its discriminator, or else of the stored object's. An object of the stored type replaces the properties it gives and keeps the others, as an object does; another type starts from nothing, since the stored properties are another variant's. A discriminator that isn't one of the variants is refused with `InvalidJsonData`, and so is a key outside a variant that is `additional(false)`. Defaults are written for the variant.
 - **`Json::rules()`** gives a union the `Union` rule: its discriminator is one of the variants, and its object is checked with the rules of that variant, whose errors are added at their own keys (`blocks.0.body`, `blocks.2.blocks.0.media`). `validated()` keeps the whole object.
@@ -374,6 +374,7 @@ This is the shape of laravel-folklore's 1.x `getJsonDataRelations()` and `getJso
 | `logo`, `share.image` | That exact path |
 | `*` | One segment: `gallery.*` matches `gallery.0`, `image.*` matches `image.fr` |
 | `**` | Any number of segments, at any depth: `body.**` matches every value under `body` |
+| `[key=value]`, `[key=a\|b]` | After a segment, a condition: the path matches only when the value at that segment has that key with one of the values. `blocks.*[type=card].video` matches `blocks.0.video` when `blocks.0.type` is `card`. Keys and values are URL-encoded, dots included. A schema writes one after the path of a [union](#unions), on its discriminator |
 
 `**` exists in the 1.x path matcher, but is neither tested nor documented. 2.0 defines it for documents where references can be at any depth, such as ProseMirror JSON. Under `**`:
 
