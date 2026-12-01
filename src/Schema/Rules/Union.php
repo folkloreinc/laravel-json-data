@@ -3,6 +3,7 @@
 namespace Folklore\JsonData\Schema\Rules;
 
 use Closure;
+use Folklore\JsonData\JsonData;
 use Folklore\JsonData\Schema\RuleBuilder;
 use Folklore\JsonData\Schema\UnionType;
 use Illuminate\Container\Container;
@@ -15,7 +16,9 @@ use Illuminate\Validation\Validator;
 /**
  * The validation rule of a union (`Json::rules()`): its discriminator is one of the union's
  * values, and the object is checked with the rules of that variant, whose errors are added
- * at their own keys (`blocks.0.body`). Laravel's rules can't depend on a sibling value at
+ * at their own keys (`blocks.0.body`). On a stored model, an object without its
+ * discriminator is of the stored object's variant, unless the union is under a list or a
+ * map, as `JsonData::fill()` puts it (#62). Laravel's rules can't depend on a sibling value at
  * every depth, so the variant's rules are checked here, against the whole input.
  */
 class Union implements ValidationRule, ValidatorAwareRule
@@ -44,6 +47,21 @@ class Union implements ValidationRule, ValidatorAwareRule
         return $this;
     }
 
+    /**
+     * The discriminator of the stored object, which an input without one keeps, as
+     * `JsonData::fill()` does: only for an input on a stored model, and for a union that
+     * isn't under a list or a map, whose items are given in full.
+     */
+    protected function storedType(): mixed
+    {
+        if ($this->stored || $this->repeated || ! $this->owner->exists) {
+            return null;
+        }
+        $current = data_get(JsonData::stored($this->owner, $this->attribute), $this->segments);
+
+        return is_array($current) ? ($current[$this->node->getDiscriminator()] ?? null) : null;
+    }
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if (! is_array($value)) {
@@ -52,7 +70,7 @@ class Union implements ValidationRule, ValidatorAwareRule
         }
 
         $discriminator = $this->node->getDiscriminator();
-        $variant = $this->node->getVariant($value[$discriminator] ?? null);
+        $variant = $this->node->getVariant(array_key_exists($discriminator, $value) ? $value[$discriminator] : $this->storedType());
         if (is_null($variant)) {
             $fail("The :attribute.{$discriminator} must be one of: ".implode(', ', array_keys($this->node->getVariants())).'.');
 

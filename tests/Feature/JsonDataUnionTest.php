@@ -134,6 +134,49 @@ class JsonDataUnionTest extends JsonDataTestCase
         $this->assertEquals(['type' => 'image', 'caption' => 'Logo'], $this->rawData($offer)['hero']);
     }
 
+    /**
+     * #62: as fill() does, the rules check an object without a discriminator with the
+     * variant of the stored object, for a union that isn't under a list or a map.
+     */
+    public function test_the_rules_check_a_partial_object_with_the_stored_variant()
+    {
+        $offer = new Offer(['handle' => 'offer']);
+        JsonData::fill($offer, ['hero' => ['type' => 'text', 'body' => 'Bonjour']]);
+        $offer->save();
+
+        $input = ['hero' => ['body' => ['en' => 'Hello']]];
+        $validator = Validator::make($input, Json::rules($offer, 'data'));
+        $this->assertFalse($validator->fails(), $validator->errors()->toJson());
+        $this->assertEquals($input, $validator->validated());
+        JsonData::fill($offer, $validator->validated());
+        $this->assertSame(['type' => 'text', 'body' => ['fr' => 'Bonjour', 'en' => 'Hello']], JsonData::stored($offer, 'data')['hero']);
+
+        // Checked with the stored variant's rules: `text` has no caption, and a body is a string
+        $errors = Validator::make(['hero' => ['body' => ['en' => 5], 'caption' => 'Logo']], Json::rules($offer, 'data'))->errors();
+        $this->assertSame(['hero', 'hero.body.en'], collect($errors->keys())->sort()->values()->all());
+
+        // A null discriminator is given, as fill() reads it
+        $errors = Validator::make(['hero' => ['type' => null, 'body' => 'Hello']], Json::rules($offer, 'data'))->errors();
+        $this->assertSame(['hero'], $errors->keys());
+    }
+
+    public function test_the_rules_need_the_discriminator_of_a_new_model_or_under_a_list()
+    {
+        $message = 'The hero.type must be one of: text, image, prize.';
+        $errors = Validator::make(['hero' => ['body' => 'Hello']], Json::rules(new Offer, 'data'))->errors();
+        $this->assertSame([$message], $errors->get('hero'));
+
+        $offer = new Offer(['handle' => 'offer']);
+        JsonData::fill($offer, ['blocks' => [['type' => 'text', 'body' => 'Bonjour']]]);
+        $offer->save();
+        $errors = Validator::make(['blocks' => [['body' => 'Hello']]], Json::rules($offer, 'data'))->errors();
+        $this->assertSame(['blocks.0'], $errors->keys());
+
+        // A stored model without a hero has no variant to fall back on
+        $errors = Validator::make(['hero' => ['body' => 'Hello']], Json::rules($offer, 'data'))->errors();
+        $this->assertSame([$message], $errors->get('hero'));
+    }
+
     public function test_an_unknown_type_is_refused()
     {
         $this->expectException(InvalidJsonData::class);
