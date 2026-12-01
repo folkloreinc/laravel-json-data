@@ -3,6 +3,7 @@
 namespace Folklore\JsonData;
 
 use Folklore\JsonData\Contracts\ReferenceHandler;
+use Folklore\JsonData\Exceptions\InvalidJsonData;
 use Folklore\JsonData\Exceptions\InvalidJsonReference;
 use Folklore\JsonData\Exceptions\ReferenceNotAllowed;
 use Folklore\JsonData\Schema\RuleBuilder;
@@ -212,6 +213,12 @@ class JsonDataCast implements CastsAttributes
             self::forgetPending($model, $key);
             $rawStored = $model->getAttributes()[$key] ?? null;
             $stored = is_string($rawStored) && $rawStored !== '' ? json_decode($rawStored, true) : null;
+
+            // A path joins keys with dots: a key with a dot or a star can't be addressed
+            $unaddressable = Paths::unaddressable(array_merge(...array_map(self::paths(...), $relations)), $value);
+            if (count($unaddressable) > 0) {
+                throw InvalidJsonData::unaddressableKey($unaddressable[0]);
+            }
 
             foreach ($relations as $relation) {
                 foreach (self::paths($relation) as $pattern) {

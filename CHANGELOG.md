@@ -10,6 +10,8 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 - The reference paths of a union have a condition on its discriminator (`blocks.*[type=image].media`, not `blocks.*.media`), in the compiled declarations and in `JsonData::referencePaths()`. Code that compares these paths as strings gets the new form; `Paths` patterns accept the condition after any segment ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#paths)).
 
+- **A reference under a key with a dot or a star is refused.** A path joins keys with dots, so a reference path can't address a value under a key such as `example.com` or `*`, in a map keyed by domain for instance. Assigning such a value at a reference path now throws `InvalidJsonData` with its path. It was ignored before: not resolved, synced or listed, and a model there was stored as its whole array. Under `**`, only the keys before it are checked ([#59](https://github.com/folkloreinc/laravel-json-data/issues/59), [docs](docs/json-data.md#paths)).
+
 ### Added
 
 - `validatesOnSave()` on the root of a schema: the attribute's stored value is validated against the schema when the model is saved, before its pending references are prepared, whatever code saves it. A refused value throws Laravel's `ValidationException`, with errors keyed by the attribute and the stored path (`data.blocks.1.body`). It uses the rules of `Json::rules()` on stored paths, where `required()` is always required and references are checked for their form without being resolved ([#16](https://github.com/folkloreinc/laravel-json-data/issues/16), [decisions/0023](docs/decisions/0023-validating-on-save.md), [docs](docs/json-data.md#validating-on-save)).
