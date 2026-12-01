@@ -34,7 +34,7 @@ The behaviour of `laravel-folklore` 2.0.0-alpha.3, in its own package ([laravel-
 ## Validation rules
 
 - [x] `Json::rules($model, $attribute)`: the schema compiled into Laravel validation rules on the flat input keys (`required()`, `nullable()`, `min()`, `max()`, `pattern()`, types, enums, references, nested lists and objects), for form requests. Laravel rules only, with no dependency (decided on 2026-10-23) ([#15](https://github.com/folkloreinc/laravel-json-data/issues/15), from [#6](https://github.com/folkloreinc/laravel-json-data/issues/6)) (1.0.0-alpha.3)
-- [ ] Validating on save, opt-in (`validatesOnSave()`) ([#16](https://github.com/folkloreinc/laravel-json-data/issues/16))
+- [x] Validating on save, opt-in (`validatesOnSave()`): the stored value, before the references are prepared, with `Json::rules()`'s compiler, throwing `ValidationException` ([decisions/0023](decisions/0023-validating-on-save.md), [#16](https://github.com/folkloreinc/laravel-json-data/issues/16))
 
 ## Unions (1.0.0-alpha.6)
 

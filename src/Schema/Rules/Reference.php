@@ -26,12 +26,15 @@ class Reference implements ValidationRule
     /**
      * @param  string  $attribute  The JSON attribute of the node.
      * @param  string  $path  The node's path in the attribute (`gallery.*`).
+     * @param  bool  $stored  Whether it checks a stored value (`validatesOnSave()`): its form
+     *                        only, since the handler prepares and checks new values afterwards.
      */
     public function __construct(
         protected ReferenceType $node,
         protected Model $owner,
         protected string $attribute,
         protected string $path,
+        protected bool $stored = false,
     ) {}
 
     public function validate(string $attribute, mixed $value, Closure $fail): void
@@ -69,7 +72,7 @@ class Reference implements ValidationRule
 
         $value = JsonData::unwrap($value, $target);
         if ($value instanceof Model) {
-            if (! $target->accepts($value) || ! $this->allows($value, $key, $target)) {
+            if (! $target->accepts($value) || (! $this->stored && ! $this->allows($value, $key, $target))) {
                 $fail('The :attribute is not something it can refer to.');
             }
 
@@ -85,14 +88,14 @@ class Reference implements ValidationRule
 
                 return;
             }
-            if (! $this->resolves($entry->identifier, $entry->key, $entryTarget)) {
+            if (! $this->stored && ! $this->resolves($entry->identifier, $entry->key, $entryTarget)) {
                 $fail('The :attribute refers to something that doesn\'t exist.');
             }
 
             return;
         }
 
-        if (is_int($value) || (is_string($value) && $value !== '')) {
+        if (! $this->stored && (is_int($value) || (is_string($value) && $value !== ''))) {
             if (! $this->resolves((string) $value, $key, $target)) {
                 $fail('The :attribute refers to something that doesn\'t exist.');
             }

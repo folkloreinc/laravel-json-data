@@ -21,10 +21,12 @@ class Translatable implements ValidationRule, ValidatorAwareRule
     /**
      * @param  list<string>  $locales
      * @param  list<mixed>  $rules  The rules of the node's value in one locale.
+     * @param  bool  $stored  Whether it checks a stored value, which is always keyed by locales.
      */
     public function __construct(
         protected array $locales,
         protected array $rules,
+        protected bool $stored = false,
     ) {}
 
     public function setValidator(Validator $validator): static
@@ -41,6 +43,11 @@ class Translatable implements ValidationRule, ValidatorAwareRule
             if (count($unknown) > 0) {
                 $fail('The :attribute has locales that are not one of the locales: '.implode(', ', $unknown).'.');
             }
+
+            return;
+        }
+        if ($this->stored) {
+            $fail('The :attribute must be an object keyed by locales.');
 
             return;
         }

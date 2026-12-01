@@ -6,6 +6,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+### Added
+
+- `validatesOnSave()` on the root of a schema: the attribute's stored value is validated against the schema when the model is saved, before its pending references are prepared, whatever code saves it. A refused value throws Laravel's `ValidationException`, with errors keyed by the attribute and the stored path (`data.blocks.1.body`). It uses the rules of `Json::rules()` on stored paths, where `required()` is always required and references are checked for their form without being resolved ([#16](https://github.com/folkloreinc/laravel-json-data/issues/16), [decisions/0023](docs/decisions/0023-validating-on-save.md), [docs](docs/json-data.md#validating-on-save)).
+
 ## [1.0.0-alpha.11] - 2026-12-01
 
 A fix for the reference commands on a model that another discovered model extends (#51).

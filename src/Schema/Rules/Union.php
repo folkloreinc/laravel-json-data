@@ -26,6 +26,7 @@ class Union implements ValidationRule, ValidatorAwareRule
      * @param  string  $attribute  The JSON attribute of the union.
      * @param  list<string>  $segments  The union's path in the attribute (`blocks.*`).
      * @param  bool  $repeated  Whether the union is under a list or a map, whose items are given in full.
+     * @param  bool  $stored  Whether it checks a stored value rather than an input (`validatesOnSave()`).
      */
     public function __construct(
         protected UnionType $node,
@@ -33,6 +34,7 @@ class Union implements ValidationRule, ValidatorAwareRule
         protected string $attribute,
         protected array $segments,
         protected bool $repeated,
+        protected bool $stored = false,
     ) {}
 
     public function setValidator(Validator $validator): static
@@ -57,7 +59,7 @@ class Union implements ValidationRule, ValidatorAwareRule
             return;
         }
 
-        $rules = RuleBuilder::forVariant($this->owner, $this->attribute, $this->node, $variant, $attribute, $this->segments, $this->repeated);
+        $rules = RuleBuilder::forVariant($this->owner, $this->attribute, $this->node, $variant, $attribute, $this->segments, $this->repeated, $this->stored);
         $validator = Container::getInstance()->make(Factory::class)->make(
             $this->validator?->getData() ?? [],
             $rules,
