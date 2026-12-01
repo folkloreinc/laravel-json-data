@@ -295,7 +295,28 @@ JsonData::fill($offer, $request->validated());
 - The rules are an array: a form request replaces the rules of a key, for instance for a handler that takes values the `Reference` rule refuses, such as URLs.
 - An attribute without a schema has no rules.
 
-Not built yet: validating on save (`validatesOnSave()`), opt-in ([roadmap](roadmap.md)).
+### Validating on save
+
+`validatesOnSave()` on the root of a schema validates the attribute's stored value against the schema whenever the model is saved, whatever code saves it: `fill()`, a raw assignment (`$offer->data = [...]`), an import or a job ([#16](https://github.com/folkloreinc/laravel-json-data/issues/16), [decisions/0023](decisions/0023-validating-on-save.md)). A refused value throws Laravel's `ValidationException`, and the model isn't saved:
+
+```php
+public function jsonDataSchema(string $attribute): ?ObjectType
+{
+    return Json::object([
+        'title' => Json::string()->translatable()->required(),
+        'quantity' => Json::integer()->min(1),
+    ])->additional(false)->validatesOnSave();
+}
+
+$offer->data = ['quantity' => 0];
+$offer->save();
+// ValidationException: data.title is required, data.quantity must be at least 1
+```
+
+- **When:** in the cast's `saving` listener, before the pending values are prepared ([When the model is saved](#when-the-model-is-saved)), so a refused save has no side effect: no handler has ingested a file or created a row. It checks the attributes the save writes: every attribute with the option when the model is created, the dirty ones and those with pending values when it is updated. An attribute the save doesn't change isn't checked again.
+- **What:** the stored value, with the pending values at their paths, with the rules of [Validation rules](#validation-rules) keyed by the attribute and the stored path (`data.title.fr`, `data.blocks.1.body`), and these differences: `input()` names don't apply; `required()` is always required, with or without a default, since the stored value has nothing to fall back on (`fill()` writes the defaults); a translatable value must be an object keyed by locales; a reference is checked for its form only: a reference of its key, a model of the key's model, or a value its handler prepares. It isn't resolved, so a save doesn't query each reference, and a reference to a row deleted since doesn't refuse it. `allows()` is checked when the value is prepared, right after.
+- **Not checked:** saves without events (`saveQuietly()`, `withoutEvents()`), query-builder writes and `json-data:sync-references`, which run no `saving` listener.
+- `validatesOnSave()` on a node that isn't the root is refused when the schema is compiled (`InvalidJsonData`).
 
 ### JSON Schema
 

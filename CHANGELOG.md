@@ -10,6 +10,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 - The reference paths of a union have a condition on its discriminator (`blocks.*[type=image].media`, not `blocks.*.media`), in the compiled declarations and in `JsonData::referencePaths()`. Code that compares these paths as strings gets the new form; `Paths` patterns accept the condition after any segment ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#paths)).
 
+### Added
+
+- `validatesOnSave()` on the root of a schema: the attribute's stored value is validated against the schema when the model is saved, before its pending references are prepared, whatever code saves it. A refused value throws Laravel's `ValidationException`, with errors keyed by the attribute and the stored path (`data.blocks.1.body`). It uses the rules of `Json::rules()` on stored paths, where `required()` is always required and references are checked for their form without being resolved ([#16](https://github.com/folkloreinc/laravel-json-data/issues/16), [decisions/0023](docs/decisions/0023-validating-on-save.md), [docs](docs/json-data.md#validating-on-save)).
+
 ### Fixed
 
 - A reference path of a union's variant applied to the objects of every variant, so a variant's path captured the value of another variant at the same key: a `card` block's translatable `video` reference (`blocks.*.video.*`) read and wrote the `embed` object of a `video` block (`blocks.*.video.embed`) as a reference. A variant's references now apply only to the objects of its type, on write, on read, when syncing relations and listing references. Two variants may give the same property different options ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#unions)).

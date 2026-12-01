@@ -5,10 +5,13 @@ namespace Folklore\JsonData;
 use Folklore\JsonData\Contracts\ReferenceHandler;
 use Folklore\JsonData\Exceptions\InvalidJsonReference;
 use Folklore\JsonData\Exceptions\ReferenceNotAllowed;
+use Folklore\JsonData\Schema\RuleBuilder;
+use Folklore\JsonData\Schema\Schemas;
 use Folklore\JsonData\Support\Paths;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -18,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\MorphOneOrMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use WeakMap;
 
@@ -1551,13 +1555,46 @@ class JsonDataCast implements CastsAttributes
     }
 
     /**
-     * What the cast's `saving` listener does: prepares the pending values, and records the
-     * JSON attributes that the save changes, for its `saved` listener.
+     * What the cast's `saving` listener does: validates the attributes whose schema
+     * `validatesOnSave()`, prepares the pending values, and records the JSON attributes
+     * that the save changes, for its `saved` listener.
      */
     protected static function saving(Model $model): void
     {
+        self::validateOnSave($model);
         self::preparePending($model);
         self::recordChanges($model);
+    }
+
+    /**
+     * Validates the stored value of the JSON attributes that the save writes and whose
+     * schema `validatesOnSave()`, with their pending values in place, before they are
+     * prepared: a refused save has no side effect (decisions/0023). Every such attribute
+     * when the model is created; the dirty ones and those with pending values when it is
+     * updated.
+     *
+     * @throws ValidationException
+     */
+    protected static function validateOnSave(Model $model): void
+    {
+        $data = [];
+        $rules = [];
+        foreach (self::castAttributes($model) as $attribute) {
+            $schema = Schemas::for($model, $attribute);
+            if (is_null($schema) || ! $schema->isValidatingOnSave()) {
+                continue;
+            }
+            if ($model->exists && ! $model->isDirty($attribute) && ! isset((self::pendingStore()[$model] ?? [])[$attribute])) {
+                continue;
+            }
+            $data[$attribute] = self::storedWithPending($model, $attribute) ?? [];
+            $rules = array_merge($rules, RuleBuilder::forStored($model, $attribute) ?? []);
+        }
+        if (count($rules) === 0) {
+            return;
+        }
+
+        Container::getInstance()->make(ValidationFactory::class)->make($data, $rules)->validate();
     }
 
     /**

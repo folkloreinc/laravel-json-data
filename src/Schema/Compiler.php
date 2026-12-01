@@ -124,6 +124,9 @@ final class Compiler
      */
     private function walkObject(ObjectType $node, array $segments, bool $repeated): void
     {
+        if (count($segments) > 0 && $node->isValidatingOnSave()) {
+            throw InvalidJsonData::invalidSchema('validatesOnSave() is an option of the root of a schema: ['.implode('.', $segments).'].');
+        }
         foreach ($node->getProperties() as $name => $property) {
             $path = [...$segments, $name];
             // The root's properties are read by their name, others only by their input key

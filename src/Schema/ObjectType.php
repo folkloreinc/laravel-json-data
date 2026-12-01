@@ -16,6 +16,8 @@ class ObjectType extends Type
 
     protected ?bool $additional = null;
 
+    protected bool $validatesOnSave = false;
+
     /**
      * @param  array<string, Type>  $properties
      */
@@ -44,6 +46,23 @@ class ObjectType extends Type
     public function allowsAdditional(): bool
     {
         return $this->additional ?? ! JsonData::enforcesMap();
+    }
+
+    /**
+     * On the root of a column's schema: the attribute's stored value is validated against
+     * the schema when the model is saved, and a refused value throws a
+     * `ValidationException` (docs/json-data.md, "Validating on save", decisions/0023).
+     */
+    public function validatesOnSave(bool $validates = true): static
+    {
+        $this->validatesOnSave = $validates;
+
+        return $this;
+    }
+
+    public function isValidatingOnSave(): bool
+    {
+        return $this->validatesOnSave;
     }
 
     /**
