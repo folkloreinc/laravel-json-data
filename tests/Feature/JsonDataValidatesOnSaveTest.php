@@ -243,6 +243,54 @@ class JsonDataValidatesOnSaveTest extends JsonDataTestCase
         $this->assertSame([$prize->id], $offer->prizes()->pluck('prizes.id')->all());
     }
 
+    /**
+     * #61: a list, an object that its handler can't prepare, or a boolean at a reference
+     * path is refused, instead of being stored as is or as null.
+     */
+    public function test_a_value_that_isnt_a_reference_is_refused_at_a_reference_path()
+    {
+        Prize::create(['handle' => 'grand-prize']);
+
+        foreach ([[1, 2], ['name' => 'grand-prize'], true, false] as $value) {
+            $offer = new Offer(['handle' => 'offer']);
+            $offer->data = ['title' => ['fr' => 'Bonjour'], 'prize' => $value];
+            $this->assertSame(['data.prize'], array_keys($this->errorsOfSaving($offer)), json_encode($value));
+            $this->assertFalse($offer->exists);
+        }
+
+        // An object with the `id` of a prize is one that its handler prepares
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = ['title' => ['fr' => 'Bonjour'], 'prize' => ['id' => 'grand-prize']];
+        $offer->save();
+        $this->assertSame('prize://grand-prize', $this->rawData($offer)['prize'] ?? null);
+    }
+
+    /**
+     * #61: a pending value that its handler can't prepare refuses the save at its path,
+     * instead of being written as null; it stays pending, and is prepared once it can be.
+     */
+    public function test_a_value_that_cant_be_prepared_refuses_the_save()
+    {
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = [
+            'title' => ['fr' => 'Bonjour'],
+            'prize' => 'does-not-exist',
+            'blocks' => [['type' => 'prize', 'prize' => 'grand-prize']],
+        ];
+
+        $this->assertSame(['data.prize', 'data.blocks.0.prize'], array_keys($this->errorsOfSaving($offer)));
+        $this->assertFalse($offer->exists);
+        $this->assertSame(0, Offer::query()->count());
+
+        $prize = Prize::create(['handle' => 'grand-prize']);
+        $offer->data = array_merge(JsonDataCast::storedWithPending($offer, 'data') ?? [], ['prize' => 'grand-prize']);
+        $offer->save();
+
+        $this->assertSame('prize://grand-prize', $this->rawData($offer)['prize'] ?? null);
+        $this->assertSame('prize://grand-prize', $this->rawData($offer)['blocks'][0]['prize'] ?? null);
+        $this->assertSame([$prize->id], $offer->prizes()->pluck('prizes.id')->all());
+    }
+
     public function test_an_attribute_that_the_save_doesnt_change_isnt_checked_again()
     {
         DB::table('offers')->insert(['handle' => 'offer', 'data' => json_encode(['quantity' => 0])]);

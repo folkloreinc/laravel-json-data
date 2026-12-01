@@ -240,6 +240,24 @@ class JsonDataRulesTest extends JsonDataTestCase
         $this->assertSame(['image'], array_keys($this->errors(['image' => 'medias://999'])));
     }
 
+    /**
+     * #61: a list, which the cast stores as it is, and a boolean are no references.
+     */
+    public function test_a_list_or_a_boolean_isnt_a_reference()
+    {
+        Offer::$schema = fn () => Json::object([
+            'image' => Json::reference('medias')->relation('medias'),
+            'gallery' => Json::list(Json::reference('medias')->relation('medias')),
+        ]);
+        $media = $this->makeMedia();
+
+        $this->assertSame(['image', 'gallery.0', 'gallery.1'], array_keys($this->errors([
+            'image' => [$media->id],
+            'gallery' => [true, [$media->id]],
+        ])));
+        $this->assertSame(['image'], array_keys($this->errors(['image' => false])));
+    }
+
     public function test_the_validated_input_fills_the_model()
     {
         $prize = Prize::create(['handle' => 'first']);
