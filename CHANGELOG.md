@@ -9,8 +9,8 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 ### Breaking changes
 
 - The reference paths of a union have a condition on its discriminator (`blocks.*[type=image].media`, not `blocks.*.media`), in the compiled declarations and in `JsonData::referencePaths()`. Code that compares these paths as strings gets the new form; `Paths` patterns accept the condition after any segment ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#paths)).
-
 - **A model at a path that declares no reference is refused.** Assigning a JSON attribute a value that holds a model, or a value that the unwrappers turn into one, at a path where no reference is declared now throws `InvalidJsonData` with its path, instead of storing the model's whole array in the column. Such values were saved silently before: a model in a union's object without a discriminator, or with one that isn't a variant (since #50), under an `any()` node, or at a key that the declarations don't match ([#60](https://github.com/folkloreinc/laravel-json-data/issues/60), [docs](docs/json-data.md#when-a-value-is-assigned)).
+- **A reference under a key with a dot or a star is refused.** A path joins keys with dots, so a reference path can't address a value under a key such as `example.com` or `*`, in a map keyed by domain for instance. Assigning such a value at a reference path now throws `InvalidJsonData` with its path. It was ignored before: not resolved, synced or listed, and a model there was stored as its whole array. Under `**`, only the keys before it are checked ([#59](https://github.com/folkloreinc/laravel-json-data/issues/59), [docs](docs/json-data.md#paths)).
 
 ### Added
 
