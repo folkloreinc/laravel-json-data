@@ -166,6 +166,42 @@ class JsonDataValidatesOnSaveTest extends JsonDataTestCase
         $this->assertArrayNotHasKey('data.blocks.0', $errors);
     }
 
+    /**
+     * With the per-variant paths of #50: a variant's reference doesn't check the value of
+     * another variant at the same key, on save as when the references are written.
+     */
+    public function test_a_variant_reference_doesnt_check_another_variant_at_the_same_key()
+    {
+        Offer::$schema = fn () => Json::object([
+            'blocks' => Json::list(Json::union('type', [
+                'card' => Json::object([
+                    'video' => Json::reference('medias')->relation('medias')->nullable()->translatable(),
+                ]),
+                'video' => Json::object([
+                    'video' => Json::object([
+                        'media' => Json::reference('medias')->relation('medias')->nullable(),
+                        'embed' => Json::any(),
+                    ]),
+                ]),
+            ])),
+        ])->validatesOnSave();
+        $media = $this->makeMedia();
+        $embed = ['provider' => 'youtube', 'id' => '123456', 'url' => 'https://youtu.be/123456'];
+
+        $offer = new Offer(['handle' => 'offer']);
+        JsonData::fill($offer, ['blocks' => [
+            ['type' => 'video', 'video' => ['media' => $media, 'embed' => $embed]],
+            ['type' => 'card', 'video' => ['fr' => $media]],
+        ]]);
+        $offer->save();
+        $this->assertEquals($embed, $this->rawData($offer)['blocks'][0]['video']['embed']);
+
+        // The card's video is a translatable reference, keyed by locales; its URL parses as a
+        // reference of another key
+        $offer->data = ['blocks' => [['type' => 'card', 'video' => $embed]]];
+        $this->assertSame(['data.blocks.0.video', 'data.blocks.0.video.url'], array_keys($this->errorsOfSaving($offer)));
+    }
+
     public function test_references_are_checked_for_their_form_without_resolving_them()
     {
         $offer = new Offer(['handle' => 'offer']);
