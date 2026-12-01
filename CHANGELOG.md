@@ -9,7 +9,7 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 ### Breaking changes
 
 - The reference paths of a union have a condition on its discriminator (`blocks.*[type=image].media`, not `blocks.*.media`), in the compiled declarations and in `JsonData::referencePaths()`. Code that compares these paths as strings gets the new form; `Paths` patterns accept the condition after any segment ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#paths)).
-
+- **A model at a path that declares no reference is refused.** Assigning a JSON attribute a value that holds a model, or a value that the unwrappers turn into one, at a path where no reference is declared now throws `InvalidJsonData` with its path, instead of storing the model's whole array in the column. Such values were saved silently before: a model in a union's object without a discriminator, or with one that isn't a variant (since #50), under an `any()` node, or at a key that the declarations don't match ([#60](https://github.com/folkloreinc/laravel-json-data/issues/60), [docs](docs/json-data.md#when-a-value-is-assigned)).
 - **A reference rule refuses a list or a boolean, and a value that can't be prepared refuses a save that validates.** `Json::rules()` and `validatesOnSave()` accepted any value at a reference path: a list, which the cast stores as it is, or a boolean is now refused. On an attribute that `validatesOnSave()`, a value that its handler can't prepare, such as an identifier that doesn't resolve, now throws a `ValidationException` at its path, instead of being written as `null`, even on a `required()` node; the values stay pending ([#61](https://github.com/folkloreinc/laravel-json-data/issues/61), [docs](docs/json-data.md#validating-on-save)).
 
 ### Added
@@ -18,6 +18,7 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ### Fixed
 
+- The `Union` rule of `Json::rules()` refused a partial update that `JsonData::fill()` accepts: an object without its discriminator, which `fill()` puts into the variant of the stored object. On a stored model, a union that isn't under a list or a map now checks such an object with the rules of the stored object's variant; a new model, or a union under a list or a map, still needs the discriminator ([#62](https://github.com/folkloreinc/laravel-json-data/issues/62), [docs](docs/json-data.md#unions)).
 - A reference path of a union's variant applied to the objects of every variant, so a variant's path captured the value of another variant at the same key: a `card` block's translatable `video` reference (`blocks.*.video.*`) read and wrote the `embed` object of a `video` block (`blocks.*.video.embed`) as a reference. A variant's references now apply only to the objects of its type, on write, on read, when syncing relations and listing references. Two variants may give the same property different options ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#unions)).
 
 ## [1.0.0-alpha.11] - 2026-12-01

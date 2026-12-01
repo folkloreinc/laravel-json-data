@@ -36,6 +36,13 @@ class InvalidJsonData extends InvalidArgumentException
         return new self("[{$given}] at [{$path}.{$discriminator}] is not one of the variants of its union.");
     }
 
+    public static function unpreparedModel(string $path, mixed $value): self
+    {
+        $given = get_debug_type($value);
+
+        return new self("A model [{$given}] at [{$path}] is at no reference path of its attribute: nothing prepares it, and it would be stored as its whole array.");
+    }
+
     public static function invalidSchema(string $message): self
     {
         return new self("Invalid JSON data schema: {$message}");
