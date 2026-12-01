@@ -43,6 +43,24 @@ class InvalidJsonData extends InvalidArgumentException
         return new self("A model [{$given}] at [{$path}] is at no reference path of its attribute: nothing prepares it, and it would be stored as its whole array.");
     }
 
+    /**
+     * @param  list<int|string>  $keys
+     */
+    public static function unaddressableKey(array $keys): self
+    {
+        $path = implode('.', $keys);
+        $key = '';
+        foreach ($keys as $segment) {
+            if (is_string($segment) && (str_contains($segment, '.') || str_contains($segment, '*'))) {
+                $key = $segment;
+
+                break;
+            }
+        }
+
+        return new self("The value at [{$path}] is at a reference path, under the key [{$key}], which has a dot or a star: a reference path can't address it. Use a key without them.");
+    }
+
     public static function invalidSchema(string $message): self
     {
         return new self("Invalid JSON data schema: {$message}");

@@ -264,4 +264,51 @@ class PathsTest extends TestCase
 
         $this->assertSame(['image', 'title'], $visited);
     }
+
+    /**
+     * #59: a key with a dot or a star shifts the segments of a joined path, so no pattern
+     * matches the value under it, and the path of a key `*` reads as a wildcard.
+     */
+    public function test_a_key_with_a_dot_or_a_star_isnt_addressed()
+    {
+        $data = ['cards' => ['a.b' => 'medias://1', '*' => 'medias://2', 'c' => 'medias://3']];
+
+        $this->assertSame(['cards.*', 'cards.c'], Paths::matching(['cards.*'], $data));
+        $this->assertSame(['medias://1', 'medias://2', 'medias://3'], data_get($data, 'cards.*'));
+    }
+
+    public function test_unaddressable_lists_the_values_a_pattern_reaches_through_a_key_with_a_dot_or_a_star()
+    {
+        $data = ['cards' => ['a.b' => 'medias://1', '*' => 'medias://2', 'c' => 'medias://3', 'd.e' => null]];
+
+        $this->assertSame([['cards', 'a.b'], ['cards', '*']], Paths::unaddressable(['cards.*'], $data));
+        $this->assertSame([], Paths::unaddressable(['other.*', 'cards.c'], $data));
+    }
+
+    public function test_unaddressable_follows_the_rest_of_the_pattern_and_its_conditions()
+    {
+        $data = ['blocks' => [
+            'a.b' => ['type' => 'image', 'media' => 'medias://1'],
+            'c.d' => ['type' => 'text', 'media' => 'medias://2'],
+            'e.f' => ['type' => 'image', 'caption' => 'No media'],
+            'g' => ['type' => 'image', 'media' => 'medias://3'],
+        ]];
+
+        $this->assertSame([['blocks', 'a.b', 'media']], Paths::unaddressable(['blocks.*[type=image].media'], $data));
+        $this->assertSame(
+            [['blocks', 'a.b', 'media'], ['blocks', 'c.d', 'media']],
+            Paths::unaddressable(['blocks.*.media'], $data),
+        );
+    }
+
+    public function test_unaddressable_walks_arrayable_values_and_stops_at_a_recursive_wildcard()
+    {
+        $data = ['cards' => new Collection(['a.b' => ['image' => 'medias://1']])];
+        $this->assertSame([['cards', 'a.b', 'image']], Paths::unaddressable(['cards.*.image'], $data));
+
+        // Under `**`, any key is matched as a joined path: only the keys before it count
+        $data = ['body' => ['x.y' => ['content' => 'medias://1']], 'pages' => ['a.b' => ['body' => ['text' => 'Hi']]]];
+        $this->assertSame([], Paths::unaddressable(['body.**'], $data));
+        $this->assertSame([['pages', 'a.b', 'body']], Paths::unaddressable(['pages.*.body.**'], $data));
+    }
 }

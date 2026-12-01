@@ -175,6 +175,78 @@ final class Paths
     }
 
     /**
+     * The values that a pattern reaches through a key containing a dot or a star, as lists
+     * of keys: joined with dots, their paths would have other segments, so `matching()`
+     * can't match them and `data_get()` can't read them. A pattern is followed segment by
+     * segment, with its conditions; under `**`, which matches joined paths of any length,
+     * the keys aren't followed, and the branch is given when a key before it has a dot or a
+     * star. Null values are left out.
+     *
+     * @param  array<array-key, string>  $patterns
+     * @return list<list<int|string>>
+     */
+    public static function unaddressable(array $patterns, mixed $data): array
+    {
+        $found = [];
+        foreach ($patterns as $pattern) {
+            foreach (self::unaddressableUnder(explode('.', $pattern), $data, []) as $keys) {
+                if (! in_array($keys, $found, true)) {
+                    $found[] = $keys;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param  list<string>  $segments  The segments of the pattern left.
+     * @param  list<int|string>  $keys  The keys of the data so far.
+     * @return list<list<int|string>>
+     */
+    private static function unaddressableUnder(array $segments, mixed $data, array $keys): array
+    {
+        $segment = array_shift($segments);
+        if (is_null($segment) || str_starts_with($segment, '**')) {
+            $ambiguous = array_filter($keys, fn (int|string $key) => is_string($key) && (str_contains($key, '.') || str_contains($key, '*')));
+            // `**` matches the paths under the branch, not the branch itself
+            if ($data instanceof Arrayable && ! is_null($segment)) {
+                $data = $data->toArray();
+            }
+            $reached = is_null($segment) ? ! is_null($data) : is_array($data) && count($data) > 0;
+
+            return count($ambiguous) > 0 && $reached ? [$keys] : [];
+        }
+        if ($data instanceof Arrayable) {
+            $data = $data->toArray();
+        }
+        if (! is_array($data)) {
+            return [];
+        }
+
+        $condition = null;
+        if (preg_match(self::CONDITION, $segment, $matches) === 1) {
+            $condition = [rawurldecode($matches[1]), array_map(rawurldecode(...), explode('|', $matches[2]))];
+            $segment = self::withoutConditions($segment);
+        }
+        $children = $segment === '*' ? array_keys($data) : (array_key_exists($segment, $data) ? [$segment] : []);
+
+        $found = [];
+        foreach ($children as $key) {
+            $value = $data[$key];
+            if (! is_null($condition)) {
+                $given = is_array($value) || $value instanceof Arrayable ? data_get($value, [$condition[0]]) : null;
+                if ((! is_string($given) && ! is_int($given)) || ! in_array((string) $given, $condition[1], true)) {
+                    continue;
+                }
+            }
+            array_push($found, ...self::unaddressableUnder($segments, $value, [...$keys, $key]));
+        }
+
+        return $found;
+    }
+
+    /**
      * Every path of the data, branches included, in the order of the data. Reducing the
      * data with these paths keeps visiting the data as it was: the models a reducer puts
      * in it aren't walked as their arrays by the next patterns.

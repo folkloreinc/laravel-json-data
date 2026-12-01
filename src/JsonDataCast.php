@@ -214,6 +214,12 @@ class JsonDataCast implements CastsAttributes
             $rawStored = $model->getAttributes()[$key] ?? null;
             $stored = is_string($rawStored) && $rawStored !== '' ? json_decode($rawStored, true) : null;
 
+            // A path joins keys with dots: a key with a dot or a star can't be addressed
+            $unaddressable = Paths::unaddressable(array_merge(...array_map(self::paths(...), $relations)), $value);
+            if (count($unaddressable) > 0) {
+                throw InvalidJsonData::unaddressableKey($unaddressable[0]);
+            }
+
             foreach ($relations as $relation) {
                 foreach (self::paths($relation) as $pattern) {
                     $recursive = self::isRecursive($pattern);

@@ -169,4 +169,39 @@ class JsonDataPathsTest extends JsonDataTestCase
             }
         }
     }
+
+    /**
+     * #59: a reference path can't address a value under a key with a dot or a star, such
+     * as a map keyed by domain: the value is refused, instead of being stored unresolved,
+     * or as the model's whole array.
+     *
+     * @param  class-string<Offer>  $class
+     */
+    #[DataProvider('models')]
+    public function test_a_reference_under_a_key_with_a_dot_or_a_star_is_refused($class)
+    {
+        $media = $this->makeMedia();
+
+        foreach ([
+            [['cards' => ['example.com' => $media]], '[cards.example.com]'],
+            [['cards' => ['*' => 'medias://'.$media->id]], '[cards.*]'],
+            [['blocks' => ['a.b' => ['media' => 'medias://'.$media->id]]], '[blocks.a.b.media]'],
+        ] as [$data, $path]) {
+            $offer = new $class(['handle' => 'offer']);
+            try {
+                $offer->data = $data;
+                $this->fail('A reference under a key with a dot or a star was accepted: '.$path);
+            } catch (InvalidJsonData $exception) {
+                $this->assertStringContainsString($path, $exception->getMessage());
+            }
+        }
+
+        // Without a reference under it, such a key is kept
+        $offer = new $class(['handle' => 'offer']);
+        $offer->data = ['cards' => ['example.com' => null, 'en' => $media], 'blocks' => [['text' => ['a.b' => 'c']]]];
+        $offer->save();
+        // MySQL and jsonb reorder the keys of an object
+        $this->assertEquals(['example.com' => null, 'en' => 'medias://'.$media->id], $this->rawData($offer)['cards']);
+        $this->assertSame([$media->id], $offer->medias()->pluck('medias.id')->all());
+    }
 }

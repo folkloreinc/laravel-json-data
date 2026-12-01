@@ -383,6 +383,8 @@ This is the shape of laravel-folklore's 1.x `getJsonDataRelations()` and `getJso
 - on write, a model or an entity is serialized; a reference is kept; every other value (arrays, scalars, other strings) is left as is, and arrays are walked into;
 - the default handler's `prepare()` is not called on identifiers, since a bare string or number deep in a document is not a reference.
 
+A path joins keys with dots, so it can't address a key that has a dot or a star, such as a [map](#nodes) keyed by domain (`example.com`) or the key `*`. On write, a value that a reference path reaches through such a key is refused with `InvalidJsonData`, which names its path; a key with a dot under a map that holds no reference, or under `**`, is kept as is. Stored data with such keys, written raw, keeps them, and the references under them are not resolved, synced or listed ([#59](https://github.com/folkloreinc/laravel-json-data/issues/59)).
+
 ### Options
 
 | Option | Status | Meaning |
