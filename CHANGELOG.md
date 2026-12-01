@@ -6,6 +6,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+## [1.0.0-alpha.11] - 2026-12-01
+
+A fix for the reference commands on a model that another discovered model extends (#51).
+
 ### Fixed
 
 - `json-data:sync-references` and `json-data:rewrite-references` skip a discovered model that another discovered model extends on the same table and connection, such as a package's model added with `discoverUsing()` that the site extends in `app/Models`: its rows were read twice, once with the parent's declarations, which could plan to detach relations. `-v` says which model is skipped. A model discovered twice is read once, and an abstract model is skipped instead of failing to instantiate, with `--model` too. The models given with `--model` are otherwise read as they are given ([#51](https://github.com/folkloreinc/laravel-json-data/issues/51), [docs](docs/json-data.md#rewriting-references)).
@@ -156,7 +160,8 @@ The JSON data of `folklore/laravel-folklore` 2.0.0-alpha.3, in its own package (
 
 - `JsonDataCast::MEDIAS_HANDLE`, kept for the code that read it in laravel-folklore. Removed in 2.0.
 
-[Unreleased]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.10...v1.x
+[Unreleased]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.11...v1.x
+[1.0.0-alpha.11]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.10...v1.0.0-alpha.11
 [1.0.0-alpha.10]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.9...v1.0.0-alpha.10
 [1.0.0-alpha.9]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.8...v1.0.0-alpha.9
 [1.0.0-alpha.8]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.7...v1.0.0-alpha.8
