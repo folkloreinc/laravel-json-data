@@ -4,7 +4,9 @@ namespace Folklore\JsonData\Schema;
 
 use Folklore\JsonData\Contracts\LocaleResolver;
 use Folklore\JsonData\Exceptions\InvalidJsonData;
+use Folklore\JsonData\Support\Paths;
 use Illuminate\Container\Container;
+use Illuminate\Support\Arr;
 use WeakMap;
 
 /**
@@ -83,15 +85,19 @@ final class Compiler
     }
 
     /**
-     * The variants of a union, at the union's path: their references apply wherever the
-     * stored object has them, whatever its type.
+     * The variants of a union, at the union's path with a condition on its discriminator:
+     * a variant's references apply only to the objects of its type (`blocks.*[type=card]`).
      *
      * @param  list<string>  $segments
      */
     private function walkUnion(UnionType $node, array $segments): void
     {
-        foreach ($node->getVariants() as $variant) {
-            $this->walk($variant, $segments, true);
+        // The root is an object: a union always has a segment of its own
+        $parent = array_slice($segments, 0, -1);
+        $segment = end($segments);
+        foreach ($node->getVariants() as $value => $variant) {
+            $condition = Paths::condition($node->getDiscriminator(), [$value]);
+            $this->walk($variant, [...$parent, $segment.$condition], true);
         }
     }
 
@@ -199,16 +205,24 @@ final class Compiler
     }
 
     /**
-     * Adds a reference path once: the variants of a union that share a property declare it
-     * once. Two declarations of the same key at the same path must be the same.
+     * Adds a reference path once. The variants of a union that declare a property the same
+     * way declare it once, with the values of each in the condition of the union
+     * (`blocks.*[type=image|gallery].media`). Two declarations of the same key at the same
+     * path, for the same variants, must be the same.
      *
      * @param  array<string, mixed>  $declaration
      */
     private function addReference(array $declaration): void
     {
         $path = self::firstPath($declaration);
-        foreach ($this->references as $existing) {
+        foreach ($this->references as $index => $existing) {
             if ($existing === $declaration) {
+                return;
+            }
+            $merged = self::mergeConditions($existing, $declaration);
+            if (! is_null($merged)) {
+                $this->references[$index] = $merged;
+
                 return;
             }
             if (self::firstPath($existing) === $path && ($existing['key'] ?? null) === ($declaration['key'] ?? null)) {
@@ -216,6 +230,51 @@ final class Compiler
             }
         }
         $this->references[] = $declaration;
+    }
+
+    /**
+     * Two declarations with the same options whose paths differ only in the values of
+     * one condition, as one declaration with the values of both; or null.
+     *
+     * @param  array<string, mixed>  $existing
+     * @param  array<string, mixed>  $declaration
+     * @return array<string, mixed>|null
+     */
+    private static function mergeConditions(array $existing, array $declaration): ?array
+    {
+        $paths = (array) ($existing['path'] ?? []);
+        $others = (array) ($declaration['path'] ?? []);
+        if (Arr::except($existing, 'path') !== Arr::except($declaration, 'path') || count($paths) !== count($others)) {
+            return null;
+        }
+
+        $merged = [];
+        foreach (array_values($paths) as $index => $path) {
+            $other = array_values($others)[$index];
+            $segments = is_string($path) ? explode('.', $path) : [];
+            $otherSegments = is_string($other) ? explode('.', $other) : [];
+            if (count($segments) !== count($otherSegments)) {
+                return null;
+            }
+            $differing = array_keys(array_diff_assoc($segments, $otherSegments));
+            if (count($differing) !== 1) {
+                return null;
+            }
+            $at = $differing[0];
+            $condition = '/^(.*\\[[^\\]=]+=)([^\\]]*)\\]$/';
+            if (
+                preg_match($condition, $segments[$at], $match) !== 1 ||
+                preg_match($condition, $otherSegments[$at], $otherMatch) !== 1 ||
+                $match[1] !== $otherMatch[1]
+            ) {
+                return null;
+            }
+            $values = array_unique([...explode('|', $match[2]), ...explode('|', $otherMatch[2])]);
+            $segments[$at] = $match[1].implode('|', $values).']';
+            $merged[] = implode('.', $segments);
+        }
+
+        return [...$existing, 'path' => is_array($existing['path']) ? $merged : $merged[0]];
     }
 
     /**

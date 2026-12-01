@@ -72,7 +72,7 @@ class JsonDataUnionTest extends JsonDataTestCase
         ])->additional(false);
     }
 
-    public function test_a_union_declares_the_references_of_its_variants_once()
+    public function test_a_union_declares_the_references_of_each_variant_under_its_type()
     {
         $paths = array_map(
             fn (array $reference) => $reference['path'].' '.$reference['key'],
@@ -80,12 +80,12 @@ class JsonDataUnionTest extends JsonDataTestCase
         );
 
         $this->assertSame([
-            'blocks.*.media medias',
-            'blocks.*.prize prize',
-            'blocks.*.blocks.*.media medias',
-            'blocks.*.blocks.*.prize prize',
-            'hero.media medias',
-            'hero.prize prize',
+            'blocks.*[type=image].media medias',
+            'blocks.*[type=prize].prize prize',
+            'blocks.*[type=stack].blocks.*[type=image].media medias',
+            'blocks.*[type=stack].blocks.*[type=prize].prize prize',
+            'hero[type=image].media medias',
+            'hero[type=prize].prize prize',
         ], $paths);
     }
 
@@ -209,17 +209,82 @@ class JsonDataUnionTest extends JsonDataTestCase
         Json::union('type', ['text' => Json::object(['type' => Json::string()])]);
     }
 
-    public function test_variants_that_declare_a_shared_path_differently_are_refused()
+    public function test_variants_that_share_a_property_declare_it_once()
     {
-        $this->expectException(InvalidJsonData::class);
-        $this->expectExceptionMessage('[hero.prize]');
+        $references = Compiler::compile(Json::object([
+            'blocks' => Json::list(Json::union('type', [
+                'image' => Json::object(['media' => Json::reference('medias')->relation('medias'), 'caption' => Json::string()]),
+                'text' => Json::object(['body' => Json::string()]),
+                'gallery' => Json::object(['media' => Json::reference('medias')->relation('medias')]),
+            ])),
+        ]))['references'];
 
-        Compiler::compile(Json::object([
+        $this->assertSame([
+            ['path' => 'blocks.*[type=image|gallery].media', 'key' => 'medias', 'relation' => 'medias'],
+        ], $references);
+    }
+
+    public function test_variants_may_declare_a_shared_path_differently()
+    {
+        $references = Compiler::compile(Json::object([
             'hero' => Json::union('type', [
                 'won' => Json::object(['prize' => Json::reference('prize')->relation('prizes')]),
                 'offered' => Json::object(['prize' => Json::reference('prize')]),
             ]),
-        ]));
+        ]))['references'];
+
+        $this->assertSame([
+            ['path' => 'hero[type=won].prize', 'key' => 'prize', 'relation' => 'prizes'],
+            ['path' => 'hero[type=offered].prize', 'key' => 'prize'],
+        ], $references);
+    }
+
+    /**
+     * #50: the path of a variant (`card`'s translatable `video`, `blocks.*[type=card].video.*`)
+     * doesn't capture the value of another variant at the same key (`video`'s `video.embed`).
+     */
+    public function test_a_variant_path_only_applies_to_the_objects_of_its_type()
+    {
+        Offer::$schema = fn () => Json::object([
+            'blocks' => Json::list(Json::union('type', [
+                'card' => Json::object([
+                    'video' => Json::reference('medias')->relation('medias')->nullable()->translatable(),
+                ]),
+                'video' => Json::object([
+                    'video' => Json::object([
+                        'media' => Json::reference('medias')->relation('medias')->nullable(),
+                        'embed' => Json::any(),
+                    ]),
+                ]),
+            ])),
+        ]);
+        $media = $this->makeMedia();
+        $other = $this->makeMedia();
+        $embed = ['provider' => 'youtube', 'id' => (string) $other->id, 'url' => 'https://youtu.be/123456'];
+
+        $offer = new Offer(['handle' => 'offer']);
+        JsonData::fill($offer, ['blocks' => [
+            ['type' => 'video', 'video' => ['media' => $media, 'embed' => $embed]],
+            ['type' => 'card', 'video' => ['fr' => $other]],
+        ]]);
+        $offer->save();
+
+        $this->assertEquals([
+            ['type' => 'video', 'video' => ['media' => 'medias://'.$media->id, 'embed' => $embed]],
+            ['type' => 'card', 'video' => ['fr' => 'medias://'.$other->id]],
+        ], $this->rawData($offer)['blocks']);
+
+        $fresh = Offer::query()->findOrFail($offer->id);
+        $this->assertSame($embed, $fresh->data['blocks'][0]['video']['embed']);
+        $this->assertTrue($fresh->data['blocks'][0]['video']['media']->is($media));
+        $this->assertTrue($fresh->data['blocks'][1]['video']['fr']->is($other));
+        $this->assertEqualsCanonicalizing([$media->id, $other->id], $fresh->medias()->pluck('medias.id')->all());
+
+        // A raw write of the same data, without fill(), is read the same way
+        $offer->data = ['blocks' => [['type' => 'video', 'video' => ['embed' => $embed]]]];
+        $offer->save();
+        $this->assertEquals([['type' => 'video', 'video' => ['embed' => $embed]]], $this->rawData($offer)['blocks']);
+        $this->assertSame([], $offer->medias()->pluck('medias.id')->all());
     }
 
     public function test_a_node_under_a_union_has_no_input_key_or_column()
