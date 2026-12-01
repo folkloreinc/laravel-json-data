@@ -18,6 +18,7 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ### Fixed
 
+- The `Union` rule of `Json::rules()` refused a partial update that `JsonData::fill()` accepts: an object without its discriminator, which `fill()` puts into the variant of the stored object. On a stored model, a union that isn't under a list or a map now checks such an object with the rules of the stored object's variant; a new model, or a union under a list or a map, still needs the discriminator ([#62](https://github.com/folkloreinc/laravel-json-data/issues/62), [docs](docs/json-data.md#unions)).
 - A reference path of a union's variant applied to the objects of every variant, so a variant's path captured the value of another variant at the same key: a `card` block's translatable `video` reference (`blocks.*.video.*`) read and wrote the `embed` object of a `video` block (`blocks.*.video.embed`) as a reference. A variant's references now apply only to the objects of its type, on write, on read, when syncing relations and listing references. Two variants may give the same property different options ([#50](https://github.com/folkloreinc/laravel-json-data/issues/50), [docs](docs/json-data.md#unions)).
 
 ## [1.0.0-alpha.11] - 2026-12-01
