@@ -354,20 +354,39 @@ class JsonDataCast implements CastsAttributes
         if (count($pending) === 0) {
             return;
         }
-        unset(self::pendingStore()[$model]);
 
+        // On an attribute that validates on save, a value its handler can't prepare refuses
+        // the save at its path, and the values stay pending, instead of being written null
+        $prepared = [];
+        $errors = [];
         foreach ($pending as $key => $values) {
-            $rawValue = $model->getAttributes()[$key] ?? null;
-            $value = is_string($rawValue) && $rawValue !== '' ? json_decode($rawValue, true) : [];
+            $validating = Schemas::for($model, $key)?->isValidatingOnSave() ?? false;
             foreach ($values as $path => $item) {
-                data_set($value, $path, self::prepareReference(
+                $reference = self::prepareReference(
                     $model,
                     $key,
                     $path,
                     $item['value'],
                     $item['relation'],
-                    $item['relationName']
-                ));
+                    $item['relationName'],
+                    $validating,
+                );
+                if ($validating && is_null($reference)) {
+                    $errors["{$key}.{$path}"] = ["The {$key}.{$path} is not something its reference handler takes."];
+                }
+                $prepared[$key][$path] = $reference;
+            }
+        }
+        if (count($errors) > 0) {
+            throw ValidationException::withMessages($errors);
+        }
+        unset(self::pendingStore()[$model]);
+
+        foreach ($prepared as $key => $references) {
+            $rawValue = $model->getAttributes()[$key] ?? null;
+            $value = is_string($rawValue) && $rawValue !== '' ? json_decode($rawValue, true) : [];
+            foreach ($references as $path => $reference) {
+                data_set($value, $path, $reference);
             }
             // Written raw: the other paths were sorted when they were assigned
             $attributes = [$key => json_encode($value, JSON_THROW_ON_ERROR)];
@@ -1246,7 +1265,7 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<string, mixed>  $relation
      */
-    protected static function prepareReference(Model $model, string $key, string $path, mixed $value, array $relation, string $relationName): ?string
+    protected static function prepareReference(Model $model, string $key, string $path, mixed $value, array $relation, string $relationName, bool $refusable = false): ?string
     {
         [$writeKey, $target] = self::writeTarget($model, $relation, $relationName);
         if (is_null($target)) {
@@ -1266,14 +1285,19 @@ class JsonDataCast implements CastsAttributes
         $handler = self::handler($target, $relation);
         $prepared = $handler->prepare($value, $context);
         if (is_null($prepared)) {
-            return self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
+            // Refused by the caller, which validates the attribute
+            return $refusable ? null : self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
         }
         if (! $handler->allows($prepared, $context)) {
             throw ReferenceNotAllowed::for($prepared, $context);
         }
         $identifier = $target->identifierOf($prepared);
 
-        return is_null($identifier) ? self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey) : $writeKey.'://'.$identifier;
+        if (is_null($identifier)) {
+            return $refusable ? null : self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
+        }
+
+        return $writeKey.'://'.$identifier;
     }
 
     /**

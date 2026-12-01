@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * The validation rule of a reference node (`Json::rules()`): a model, a reference or an
  * identifier given to it must be a model of the key's model that its handler finds and
  * allows the owner to refer to. Other values, such as files, are left to the handler,
- * which prepares them when the model is saved. A node named by its relation
+ * which prepares them when the model is saved; a list or a boolean is refused. A node named by its relation
  * (`Json::relation()`) checks the key it writes for the related model: for an unmapped
  * one, a model of the related class or one of its ids, and its own references.
  */
@@ -68,6 +68,13 @@ class Reference implements ValidationRule
 
                 return;
             }
+        }
+
+        // A list is stored as it is, and a boolean is no identifier: neither is a reference
+        if (is_bool($value) || (is_array($value) && array_is_list($value))) {
+            $fail('The :attribute is not a reference, a model or an identifier.');
+
+            return;
         }
 
         $value = JsonData::unwrap($value, $target);
