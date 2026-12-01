@@ -6,6 +6,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+### Fixed
+
+- `json-data:sync-references` and `json-data:rewrite-references` skip a discovered model that another discovered model extends on the same table and connection, such as a package's model added with `discoverUsing()` that the site extends in `app/Models`: its rows were read twice, once with the parent's declarations, which could plan to detach relations. `-v` says which model is skipped. A model discovered twice is read once, and an abstract model is skipped instead of failing to instantiate, with `--model` too. The models given with `--model` are otherwise read as they are given ([#51](https://github.com/folkloreinc/laravel-json-data/issues/51), [docs](docs/json-data.md#rewriting-references)).
+
 ## [1.0.0-alpha.10] - 2026-11-09
 
 References that keep values of their own beside them, such as the edits of an image (#45).

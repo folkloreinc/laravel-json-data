@@ -4,14 +4,18 @@ namespace Folklore\JsonData\Tests\Feature;
 
 use Folklore\JsonData\Console\JsonReferencesRewriteCommand;
 use Folklore\JsonData\JsonData;
+use Folklore\JsonData\Tests\Feature\Fixtures\AbstractGame;
+use Folklore\JsonData\Tests\Feature\Fixtures\ArchivedGame;
 use Folklore\JsonData\Tests\Feature\Fixtures\BrandGame;
 use Folklore\JsonData\Tests\Feature\Fixtures\Game;
 use Folklore\JsonData\Tests\Feature\Fixtures\Page;
 use Folklore\JsonData\Tests\Feature\Fixtures\Prize;
 use Folklore\JsonData\Tests\Feature\Fixtures\RegistryGame;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * `json-data:sync-references` syncs the relations of stored rows, as a save would, for rows
@@ -217,6 +221,85 @@ class JsonDataSyncCommandTest extends JsonDataTestCase
         $this->artisan('json-data:sync-references')->assertSuccessful();
 
         $this->assertSame([$block->id], $game->blocks()->pluck('blocks.id')->all());
+    }
+
+    /**
+     * A package adds its model with discoverUsing(), and the site extends it on the same
+     * table with other declarations: only the site's model is read (#51,
+     * folkloreinc/laravel-folklore#133).
+     */
+    public function test_the_command_skips_a_discovered_model_extended_on_the_same_table()
+    {
+        $block = $this->makeBlock();
+        $game = $this->insertGame(['blocks' => ['blocks://'.$block->id]]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [Game::class]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [RegistryGame::class]);
+
+        $this->artisan('json-data:sync-references', ['--dry-run' => true, '--verbose' => true])
+            ->expectsOutputToContain('['.Game::class.'] skipped: ['.RegistryGame::class.'] extends it on the same table [games].')
+            ->doesntExpectOutputToContain(Game::class.' #'.$game->id.' blocks: attach '.$block->id)
+            ->expectsTable(self::DRY_RUN_HEADERS, [[RegistryGame::class, 1, 0, 0, 0, 0, 0, 0]])
+            ->assertSuccessful();
+    }
+
+    public function test_the_command_reads_a_discovered_model_extended_on_another_table()
+    {
+        Schema::create('archived_games', function (Blueprint $table) {
+            $table->id();
+            $table->string('handle')->nullable();
+            $table->jsonb('data')->nullable();
+            $table->timestamps();
+        });
+        $block = $this->makeBlock();
+        $this->insertGame(['blocks' => ['blocks://'.$block->id]]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [Game::class, ArchivedGame::class]);
+
+        $this->artisan('json-data:sync-references', ['--dry-run' => true])
+            ->expectsTable(self::DRY_RUN_HEADERS, [
+                [Game::class, 1, 1, 1, 0, 0, 0, 0],
+                [ArchivedGame::class, 0, 0, 0, 0, 0, 0, 0],
+            ])
+            ->assertSuccessful();
+    }
+
+    public function test_the_command_reads_a_parent_model_given_with_the_model_option()
+    {
+        $block = $this->makeBlock();
+        $this->insertGame(['blocks' => ['blocks://'.$block->id]]);
+
+        $this->artisan('json-data:sync-references', ['--model' => [Game::class, RegistryGame::class], '--dry-run' => true])
+            ->expectsTable(self::DRY_RUN_HEADERS, [
+                [Game::class, 1, 1, 1, 0, 0, 0, 0],
+                [RegistryGame::class, 1, 0, 0, 0, 0, 0, 0],
+            ])
+            ->assertSuccessful();
+    }
+
+    public function test_the_command_reads_a_model_discovered_twice_once()
+    {
+        $block = $this->makeBlock();
+        $this->insertGame(['blocks' => ['blocks://'.$block->id]]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [Game::class, Game::class]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [Game::class]);
+
+        $this->artisan('json-data:sync-references', ['--dry-run' => true])
+            ->expectsTable(self::DRY_RUN_HEADERS, [[Game::class, 1, 1, 1, 0, 0, 0, 0]])
+            ->assertSuccessful();
+    }
+
+    public function test_the_command_skips_an_abstract_model()
+    {
+        $block = $this->makeBlock();
+        $this->insertGame(['blocks' => ['blocks://'.$block->id]]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [AbstractGame::class, Game::class]);
+
+        $this->artisan('json-data:sync-references', ['--dry-run' => true])
+            ->expectsTable(self::DRY_RUN_HEADERS, [[Game::class, 1, 1, 1, 0, 0, 0, 0]])
+            ->assertSuccessful();
+
+        $this->artisan('json-data:sync-references', ['--model' => [AbstractGame::class], '--dry-run' => true])
+            ->expectsOutputToContain('['.AbstractGame::class.'] is not a model with a JSON attribute cast with JsonDataCast: skipped.')
+            ->assertSuccessful();
     }
 
     public function test_the_command_skips_a_class_that_isnt_a_json_data_model()

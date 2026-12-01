@@ -621,6 +621,14 @@ php artisan json-data:rewrite-references --from=medias --to=media --dry-run
 - `--dry-run` reports what would change. The command works in chunks (`--chunk`, 500 rows), without model events or global scopes, and can be run again.
 - It was `folklore:json-references:rewrite` in laravel-folklore and in this package's alpha 1 ([decisions/0022](decisions/0022-command-names.md)).
 
+Without `--model`, the models of `app/Models` and of `discoverUsing()` that cast a JSON attribute with `JsonDataCast` are read, once each, in both commands. Among them ([#51](https://github.com/folkloreinc/laravel-json-data/issues/51)):
+
+- a model is skipped when another of them extends it on the same table and connection, such as a package's `Page` that the site extends in `app/Models`: the rows are read with the declarations of the subclass, not twice, nor with the parent's ([laravel-folklore#133](https://github.com/folkloreinc/laravel-folklore/issues/133)). `-v` says which model is skipped, and for which. A subclass on a table of its own doesn't skip its parent;
+- models that extend the same parent on its table, as with single table inheritance, are all kept, and the parent is skipped. The commands read rows without global scopes, so each of them reads every row of the table, the rows of the others too, with its own declarations: when they declare their references differently, give the one that knows every row with `--model`, or add only it with `discoverUsing()`;
+- a model given twice is read once, and an abstract class isn't read.
+
+The models given with `--model` are read as they are given, a parent and its subclass included.
+
 `laravel-mediatheque` 2 planned a helper to rewrite JSON columns; this command is that helper.
 
 ## Syncing stored rows
