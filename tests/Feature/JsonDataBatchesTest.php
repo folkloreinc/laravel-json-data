@@ -267,6 +267,27 @@ class JsonDataBatchesTest extends JsonDataTestCase
         $this->assertSame('prize://first', $data['prizes'][0]['prize']);
     }
 
+    /**
+     * A discovered model extended on the same table is read only as its subclass (#51,
+     * folkloreinc/laravel-folklore#133).
+     */
+    public function test_the_rewrite_command_skips_a_discovered_model_extended_on_the_same_table()
+    {
+        JsonData::map(['prize' => [Prize::class, 'handle'], 'prizeid' => Prize::class]);
+        $first = $this->prize('first');
+        $second = $this->prize('second');
+        $this->storedGame(['prizes' => [['prize' => 'prizeid://'.$first->id]]], ['logo' => 'prizeid://'.$second->id]);
+        JsonReferencesRewriteCommand::discoverUsing(fn () => [Game::class, BrandGame::class]);
+
+        $this->artisan('json-data:rewrite-references', ['--from' => 'prizeid', '--to' => 'prize', '--dry-run' => true, '--verbose' => true])
+            ->expectsOutputToContain('['.Game::class.'] skipped: ['.BrandGame::class.'] extends it on the same table [games].')
+            ->expectsTable(
+                ['Model', 'Rows to change', 'References', 'Unresolved, left as they are'],
+                [[BrandGame::class, 1, 2, 0]],
+            )
+            ->assertSuccessful();
+    }
+
     public function test_the_rewrite_command_no_longer_has_its_laravel_folklore_name()
     {
         $this->assertArrayHasKey('json-data:rewrite-references', Artisan::all());
