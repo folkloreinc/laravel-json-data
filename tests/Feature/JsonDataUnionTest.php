@@ -275,7 +275,8 @@ class JsonDataUnionTest extends JsonDataTestCase
         ], $this->rawData($offer)['blocks']);
 
         $fresh = Offer::query()->findOrFail($offer->id);
-        $this->assertSame($embed, $fresh->data['blocks'][0]['video']['embed']);
+        // MySQL and PostgreSQL store the keys in their own order
+        $this->assertEquals($embed, $fresh->data['blocks'][0]['video']['embed']);
         $this->assertTrue($fresh->data['blocks'][0]['video']['media']->is($media));
         $this->assertTrue($fresh->data['blocks'][1]['video']['fr']->is($other));
         $this->assertEqualsCanonicalizing([$media->id, $other->id], $fresh->medias()->pluck('medias.id')->all());
