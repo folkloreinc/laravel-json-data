@@ -432,6 +432,8 @@ Writing happens in two steps: `set()` sorts the values when they are assigned, a
 3. `null` is written as `null`. A list at a path that isn't a wildcard is left as is, as in 1.x.
 4. **Any other value is pending**: a model, an entity, an identifier, a file, a URL. The cast keeps it on the model, by column and path, and doesn't call the handler yet. In the raw attribute, the path keeps the reference stored before, or `null`, so the raw attribute always holds valid stored data.
 
+A model, or a value that the [unwrappers](#unwrapping-values) turn into one, at a path that declares no reference is refused with `InvalidJsonData`, which names its path: nothing would prepare it, and it would be stored as its whole array. This covers a model in a union's object without a discriminator, or with one that isn't a variant ([#60](https://github.com/folkloreinc/laravel-json-data/issues/60)).
+
 Until the model is saved, reading the column returns pending values as they were assigned.
 
 ### When the model is saved

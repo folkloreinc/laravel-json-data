@@ -291,6 +291,8 @@ class JsonDataCast implements CastsAttributes
             }
         }
 
+        self::refuseUnpreparedModels($value);
+
         $extracted = self::extractedColumns($model, $key, $value, $attributes);
         if (count($extracted) > 0) {
             return array_merge(
@@ -300,6 +302,27 @@ class JsonDataCast implements CastsAttributes
         }
 
         return ! is_null($value) ? json_encode($value, JSON_THROW_ON_ERROR) : null;
+    }
+
+    /**
+     * Refuses a model, or a value that the unwrappers turn into one, still in the value once
+     * its references are prepared: it is at no reference path, for instance in a union's
+     * object without a known discriminator, and `json_encode()` would store its attributes.
+     *
+     * @throws InvalidJsonData
+     */
+    protected static function refuseUnpreparedModels(mixed $value, string $prefix = ''): void
+    {
+        if (! is_array($value) && ! $value instanceof Collection) {
+            return;
+        }
+        foreach ($value as $childKey => $child) {
+            $path = $prefix.$childKey;
+            if (is_object($child) && ($child instanceof Model || JsonData::unwrap($child) instanceof Model)) {
+                throw InvalidJsonData::unpreparedModel($path, $child);
+            }
+            self::refuseUnpreparedModels($child, $path.'.');
+        }
     }
 
     /**
