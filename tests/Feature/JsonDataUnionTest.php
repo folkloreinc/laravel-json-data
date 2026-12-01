@@ -10,6 +10,7 @@ use Folklore\JsonData\Schema\ObjectType;
 use Folklore\JsonData\Schema\UnionType;
 use Folklore\JsonData\Tests\Feature\Fixtures\Offer;
 use Folklore\JsonData\Tests\Feature\Fixtures\Prize;
+use Folklore\JsonData\Tests\Feature\Fixtures\Wrapper;
 use Illuminate\Support\Facades\Validator;
 
 /**
@@ -286,6 +287,70 @@ class JsonDataUnionTest extends JsonDataTestCase
         $offer->save();
         $this->assertEquals([['type' => 'video', 'video' => ['embed' => $embed]]], $this->rawData($offer)['blocks']);
         $this->assertSame([], $offer->medias()->pluck('medias.id')->all());
+    }
+
+    /**
+     * #60: a model given by raw assignment in an object without a discriminator, or with an
+     * unknown one, is at no declared path. It is refused instead of being stored whole.
+     */
+    public function test_a_model_in_an_object_without_a_known_type_is_refused()
+    {
+        $media = $this->makeMedia();
+
+        foreach ([[], ['type' => 'Image'], ['type' => 'text']] as $type) {
+            $offer = new Offer(['handle' => 'offer']);
+            try {
+                $offer->data = ['blocks' => [[...$type, 'media' => $media]]];
+                $this->fail('A model at no declared path was accepted: '.json_encode($type));
+            } catch (InvalidJsonData $exception) {
+                $this->assertStringContainsString('[blocks.0.media]', $exception->getMessage());
+            }
+            $this->assertFalse($offer->exists);
+        }
+    }
+
+    /**
+     * #60: a value that the unwrappers turn into a model, such as an entity, is refused at
+     * no declared path too; one at a declared path is prepared.
+     */
+    public function test_an_unwrappable_value_at_no_declared_path_is_refused()
+    {
+        JsonData::unwrapUsing(fn (object $value) => $value instanceof Wrapper ? $value->model : $value);
+        $media = $this->makeMedia();
+
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = ['blocks' => [['type' => 'image', 'media' => new Wrapper($media)]]];
+        $offer->save();
+        $this->assertSame('medias://'.$media->id, $this->rawData($offer)['blocks'][0]['media']);
+
+        $this->expectException(InvalidJsonData::class);
+        $this->expectExceptionMessage('[hero.media]');
+        $offer->data = ['hero' => ['media' => new Wrapper($media)]];
+    }
+
+    /**
+     * #60: a model at a path that declares no reference, such as an `any()` node, is
+     * refused too, also in a collection.
+     */
+    public function test_a_model_at_an_undeclared_path_is_refused()
+    {
+        Offer::$schema = null;
+        $media = $this->makeMedia();
+
+        foreach ([['extra' => $media], ['extra' => ['nested' => collect([$media])]]] as $data) {
+            try {
+                $offer = new Offer(['handle' => 'offer']);
+                $offer->data = $data;
+                $this->fail('A model at an undeclared path was accepted.');
+            } catch (InvalidJsonData $exception) {
+                $this->assertStringContainsString('[extra', $exception->getMessage());
+            }
+        }
+
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = ['extra' => ['name' => 'folklore'], 'gallery' => [$media]];
+        $offer->save();
+        $this->assertSame(['medias://'.$media->id], $this->rawData($offer)['gallery']);
     }
 
     public function test_a_node_under_a_union_has_no_input_key_or_column()
