@@ -416,7 +416,7 @@ A path can apply only to some values, such as the objects of one variant of a [u
 - `at` is a pattern of the first segments of the path: the condition checks the value there. `blocks.*.media` with a condition at `blocks.*` matches `blocks.0.media` when `blocks.0.type` is `image` or `gallery`.
 - `key` is a key of that value, and `in` the values it may have: strings or integers, compared as strings. A value that is missing, or that isn't a string or an integer, doesn't match.
 - Every condition must be met. A schema gives one per union the path is under, outermost first.
-- A condition that can't apply is refused with `InvalidJsonData`, when the declarations are read: an `at` that isn't the first segments of the path, an `at` under `**` (which has no fixed position), an empty key, or no values.
+- A condition that can't apply is refused with `InvalidJsonData`, when the declarations are read: an `at` that isn't the first segments of the path, an `at` with `**` in any of its segments (`x**` too), which has no fixed position, an empty key, or no values.
 
 `Folklore\JsonData\PathPattern` matches declared paths against data, as the cast does, for code that walks the references of a value itself:
 
