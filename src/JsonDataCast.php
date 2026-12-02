@@ -2,6 +2,7 @@
 
 namespace Folklore\JsonData;
 
+use Folklore\JsonData\Contracts\PreparesManyReferences;
 use Folklore\JsonData\Contracts\ReferenceHandler;
 use Folklore\JsonData\Exceptions\InvalidJsonData;
 use Folklore\JsonData\Exceptions\InvalidJsonReference;
@@ -405,6 +406,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Turns the pending values of a model into references, before it is saved: the
      * handler of each value's key prepares it and checks that the model may refer to it.
+     * The values of a key whose handler prepares them together (`PreparesManyReferences`)
+     * are given to it at once, so that it looks them up with one query.
      */
     public static function preparePending(Model $model): void
     {
@@ -419,16 +422,7 @@ class JsonDataCast implements CastsAttributes
         $errors = [];
         foreach ($pending as $key => $values) {
             $validating = Schemas::for($model, $key)?->isValidatingOnSave() ?? false;
-            foreach ($values as $path => $item) {
-                $reference = self::prepareReference(
-                    $model,
-                    $key,
-                    $path,
-                    $item['value'],
-                    $item['relation'],
-                    $item['relationName'],
-                    $validating,
-                );
+            foreach (self::prepareValues($model, $key, $values, $validating) as $path => $reference) {
                 if ($validating && is_null($reference)) {
                     $errors["{$key}.{$path}"] = ["The {$key}.{$path} is not something its reference handler takes."];
                 }
@@ -1324,6 +1318,77 @@ class JsonDataCast implements CastsAttributes
     }
 
     /**
+     * Turns the pending values of an attribute into references, as `prepareReference()`
+     * describes, through each key's handler. The values that share a relation, a write key and a handler that prepares them
+     * together (`PreparesManyReferences`) are given to its `prepareMany()` at once, so that
+     * it looks them up with one query; `allows()` is then checked for each one. A handler
+     * without it prepares each value on its own.
+     *
+     * @param  array<array-key, array{value: mixed, relation: array<string, mixed>, relationName: string}>  $values  By path.
+     * @return array<array-key, string|null> By path, in the order of the values.
+     */
+    protected static function prepareValues(Model $model, string $key, array $values, bool $refusable): array
+    {
+        $references = [];
+        /** @var array<string, array{handler: PreparesManyReferences&ReferenceHandler, context: ReferenceContext, declared: string, values: array<string, mixed>}> $groups */
+        $groups = [];
+        foreach ($values as $path => $item) {
+            $path = (string) $path;
+            $relationName = $item['relationName'];
+            [$writeKey, $target] = self::writeTarget($model, $item['relation'], $relationName);
+            $declared = $relationName !== '' ? $relationName : $writeKey;
+            if (is_null($target)) {
+                $references[$path] = self::unpreparable($model, $declared);
+
+                continue;
+            }
+
+            $context = new ReferenceContext(
+                operation: ReferenceOperation::Write,
+                key: $writeKey,
+                target: $target,
+                ownerClass: $model::class,
+                owner: $model,
+                attribute: $key,
+                relation: $relationName !== '' ? $relationName : null,
+            );
+            $handler = self::handler($target, $item['relation']);
+            if (! $handler instanceof PreparesManyReferences) {
+                $context = $context->withPath($path);
+                $references[$path] = self::referenceTo($model, $handler, $handler->prepare($item['value'], $context), $context, $declared, $refusable);
+
+                continue;
+            }
+
+            $group = $relationName.'|'.$writeKey.'|'.$target->describe().'|'.$handler::class;
+            $groups[$group] ??= ['handler' => $handler, 'context' => $context, 'declared' => $declared, 'values' => []];
+            $groups[$group]['values'][$path] = $item['value'];
+        }
+
+        foreach ($groups as $group) {
+            $prepared = $group['handler']->prepareMany($group['values'], $group['context']);
+            foreach (array_keys($group['values']) as $path) {
+                $path = (string) $path;
+                $references[$path] = self::referenceTo(
+                    $model,
+                    $group['handler'],
+                    $prepared[$path] ?? null,
+                    $group['context']->withPath($path),
+                    $group['declared'],
+                    $refusable,
+                );
+            }
+        }
+
+        $ordered = [];
+        foreach (array_keys($values) as $path) {
+            $ordered[$path] = $references[(string) $path];
+        }
+
+        return $ordered;
+    }
+
+    /**
      * Turns a value into a reference with the relation's write key, through the key's
      * handler: the relation's `key` option, else the first key mapped to the related model,
      * else the relation's name.
@@ -1332,37 +1397,33 @@ class JsonDataCast implements CastsAttributes
      */
     protected static function prepareReference(Model $model, string $key, string $path, mixed $value, array $relation, string $relationName, bool $refusable = false): ?string
     {
-        [$writeKey, $target] = self::writeTarget($model, $relation, $relationName);
-        if (is_null($target)) {
-            return self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
-        }
+        return self::prepareValues($model, $key, [$path => ['value' => $value, 'relation' => $relation, 'relationName' => $relationName]], $refusable)[$path];
+    }
 
-        $context = new ReferenceContext(
-            operation: ReferenceOperation::Write,
-            key: $writeKey,
-            target: $target,
-            ownerClass: $model::class,
-            owner: $model,
-            attribute: $key,
-            path: $path,
-            relation: $relationName !== '' ? $relationName : null,
-        );
-        $handler = self::handler($target, $relation);
-        $prepared = $handler->prepare($value, $context);
+    /**
+     * The reference of a prepared model with the context's key, once the handler allows the
+     * owner to refer to it.
+     *
+     * @param  string  $declared  The relation of the path, or its key when it has no relation.
+     * @param  bool  $refusable  Whether a value that can't be prepared is returned null, for
+     *                           the caller to refuse, rather than handled by `unpreparable()`.
+     */
+    protected static function referenceTo(Model $model, ReferenceHandler $handler, ?Model $prepared, ReferenceContext $context, string $declared, bool $refusable): ?string
+    {
         if (is_null($prepared)) {
             // Refused by the caller, which validates the attribute
-            return $refusable ? null : self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
+            return $refusable ? null : self::unpreparable($model, $declared);
         }
         if (! $handler->allows($prepared, $context)) {
             throw ReferenceNotAllowed::for($prepared, $context);
         }
-        $identifier = $target->identifierOf($prepared);
+        $identifier = $context->target->identifierOf($prepared);
 
         if (is_null($identifier)) {
-            return $refusable ? null : self::unpreparable($model, $relationName !== '' ? $relationName : $writeKey);
+            return $refusable ? null : self::unpreparable($model, $declared);
         }
 
-        return $writeKey.'://'.$identifier;
+        return $context->key.'://'.$identifier;
     }
 
     /**

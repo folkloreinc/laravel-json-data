@@ -89,7 +89,7 @@ final readonly class JsonReference
      */
     public function column(): string
     {
-        return $this->column ?? (new $this->model)->getKeyName();
+        return $this->column ?? self::keyOf($this->model)[0];
     }
 
     /**
@@ -119,11 +119,31 @@ final readonly class JsonReference
      */
     public function canIdentify(string $identifier): bool
     {
-        $model = new $this->model;
+        [$keyName, $keyType] = self::keyOf($this->model);
 
-        return $this->column() !== $model->getKeyName()
-            || ! in_array($model->getKeyType(), ['int', 'integer'], true)
+        return $this->column() !== $keyName
+            || ! in_array($keyType, ['int', 'integer'], true)
             || ctype_digit($identifier);
+    }
+
+    /**
+     * The key name and key type of a model class, memoized per class: a model is
+     * instantiated once to read them, not for each identifier.
+     *
+     * @param  class-string<Model>  $model
+     * @return array{string, string}
+     */
+    private static function keyOf(string $model): array
+    {
+        /** @var array<class-string<Model>, array{string, string}> $keys */
+        static $keys = [];
+
+        if (! isset($keys[$model])) {
+            $instance = new $model;
+            $keys[$model] = [$instance->getKeyName(), $instance->getKeyType()];
+        }
+
+        return $keys[$model];
     }
 
     public function equals(self $other): bool

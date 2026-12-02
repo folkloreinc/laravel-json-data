@@ -29,6 +29,24 @@ final readonly class ReferenceContext
         public ?string $relation = null,
     ) {}
 
+    /**
+     * The same context at another path: a handler that prepares the values of several paths
+     * together (`PreparesManyReferences`) gives each value its own path.
+     */
+    public function withPath(?string $path): self
+    {
+        return new self(
+            operation: $this->operation,
+            key: $this->key,
+            target: $this->target,
+            ownerClass: $this->ownerClass,
+            owner: $this->owner,
+            attribute: $this->attribute,
+            path: $path,
+            relation: $this->relation,
+        );
+    }
+
     public function isRead(): bool
     {
         return $this->operation === ReferenceOperation::Read;
