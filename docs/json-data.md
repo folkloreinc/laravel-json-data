@@ -307,6 +307,7 @@ JsonData::fill($offer, $request->validated());
 - **`nullable()`** adds `nullable`. Without it, `null` is refused, except for `any()`.
 - **A translatable node** takes a string, which goes into the default locale and is checked with the node's rules, or an object keyed by locale, whose keys must be locales and whose values are checked at `{key}.*`, where `null` is accepted (`Translatable`).
 - **The model** is the one the input fills: its schema is built on the instance, whether it exists decides what `required()` means, and it is the owner whose references `allows()` checks. Give a new instance for a form that creates a model.
+- **References resolve together**: when a validator checks its first value, a `Reference` rule resolves the identifiers of every value it checks in that validator, those of a list (`gallery.*`) included, with one `resolveMany()` per key, not one per value. `allows()` is checked for each value, and each value that doesn't resolve fails at its own key ([#65](https://github.com/folkloreinc/laravel-json-data/issues/65)). The variant of a union is checked with a validator of its own for each object, so the references of a list of union objects resolve with one query per object and key.
 - Unknown keys at the root of the input are refused by `JsonData::fill()` ([Filling](#filling)), not by the rules: a form request ignores the keys it has no rule for.
 - The rules are an array: a form request replaces the rules of a key, for instance for a handler that takes values the `Reference` rule refuses, such as URLs.
 - An attribute without a schema has no rules.
@@ -506,6 +507,8 @@ On the model's `saving` event, for each pending value:
 
 A value that can't be prepared throws `InvalidJsonReference` under `enforceMap()`. Without it, the value is written as `null`, as in 1.x, and a deprecation is logged. On an attribute whose schema [`validatesOnSave()`](#validating-on-save), it throws a `ValidationException` at its path instead, in both cases. An exception thrown while preparing stops the save: nothing is written.
 
+**The values of a key are looked up together** when their handler implements `LooksUpReferencesTogether` ([Handlers](#handlers)): the pending values of an attribute that share a relation, a write key and a handler are all known to it while they are prepared. Each value is still prepared with `prepare()`, then `allows()` is checked for it, in their order, so nothing is prepared after a value that is refused. The default handler looks up the identifiers and references they hold with one `resolveMany()` per key, the first time it looks one up, so saving a gallery of 100 media identifiers runs one query to find them, not 100 ([#65](https://github.com/folkloreinc/laravel-json-data/issues/65)). A handler without it looks each value up on its own, as before.
+
 - The cast registers its `saving` listener for a model class once per event dispatcher, the first time a model of that class has a pending value or is saved with events, whichever comes first: the service provider listens to the `saving` event of every model class for that, and skips the classes without the cast ([#37](https://github.com/folkloreinc/laravel-json-data/issues/37)). Models need no trait, so upgraded sites declare nothing.
 - Listeners and observers that the model registers when it boots run first, as do those registered before a model of its class is first assigned a JSON value or saved, so the attributes they set (a tenant, an owner) are known to `prepare()`. Attributes set in `creating` are not: it fires after `saving`.
 - A model saved without events (`saveQuietly()`, `withoutEvents()`) doesn't prepare its pending values: their paths keep their stored references, and the values stay pending until the next save with events.
@@ -562,9 +565,9 @@ The decoded and resolved value is memoized per model and column, keyed by the ra
 
 ### Batch resolution
 
-Resolving the references of one model loads them with **one query per key**, not one per reference.
+Resolving the references of one model loads them with **one query per key** of each JSON attribute, not one per reference.
 
-The references of a whole collection resolve together, with one query per key for the whole collection:
+The references of a whole collection resolve together, with one query per key of each JSON attribute for the whole collection:
 
 ```php
 JsonData::load($games);                          // every cast column
@@ -573,7 +576,9 @@ JsonData::load($games, ['data']);                // some columns
 $repository->withJsonReferences()->get($query);  // in a repository
 ```
 
-`JsonData::load()` reads the references of every model, groups them by key, calls each handler's `resolveMany()` once, checks `allows()` for each owner, and seeds each model's memoized value. The relations of unmapped keys are eager-loaded on the collection (`loadMissing()`), `lazy` ones included. A model of the collection read afterwards doesn't query again.
+`JsonData::load()` reads the references of every model, groups them by model class, JSON attribute, key and handler (a path's `using` option), calls each handler's `resolveMany()` once per group, checks `allows()` for each owner, and seeds each model's memoized value. The relations of unmapped keys are eager-loaded on the collection (`loadMissing()`), `lazy` ones included. A model of the collection read afterwards doesn't query again.
+
+- A group is one `ReferenceContext`, whose attribute and owners' class are those of its references: a key read in two JSON attributes, or by two model classes, is two queries.
 
 A key that isn't mapped resolves as in 1.x, through the owner's relation of the same name, so only the rows attached to the owner resolve ([decisions/0016](decisions/0016-scope-of-unmapped-keys.md)). A mapped key resolves by its column through its handler, and `allows()` scopes it.
 
@@ -620,6 +625,22 @@ interface ReferenceHandler
 
 The #56 design passed references to `resolveMany()`. It takes identifiers with the context, so that a handler doesn't parse what the cast has already parsed, and so that `MediaReferences` can serve two keys with different columns. Settled in laravel-folklore 2.0.0-alpha.1.
 
+A handler may also implement `Folklore\JsonData\Contracts\LooksUpReferencesTogether`, to look up the pending values of a key together when the owner is saved ([When the model is saved](#when-the-model-is-saved)). It is optional, so that `ReferenceHandler` keeps its three methods:
+
+```php
+interface LooksUpReferencesTogether
+{
+    /**
+     * @param  array<string, mixed>  $values  By path in the attribute (`gallery.0`)
+     * @param  Closure(): TResult  $prepare  Prepares the values, one by one
+     * @return TResult  What `$prepare` returns
+     */
+    public function lookingUpTogether(array $values, ReferenceContext $context, Closure $prepare): mixed;
+}
+```
+
+The handler calls `$prepare` once. While it runs, the cast prepares each value with the handler's `prepare()` and checks `allows()` right after it, so the handler knows every value when it looks the first one up. Only the lookup is grouped: it must have no other effect, and a handler that creates models (an upload) does so in `prepare()`, which isn't called after a refused value. The context has no path; each value's path is its key in `$values`.
+
 ### Default handler
 
 `Folklore\JsonData\ModelReferences`.
@@ -628,6 +649,7 @@ Used by every key mapped without a handler, and by unmapped keys when a value is
 
 - `prepare()` takes a model of the key's model, an entity (`ToEntity`, `Entity`), a reference of an accepted key, or an identifier (a string or an integer). Anything else returns `null`.
 - `resolveMany()` is one `whereIn()` on the key's column, through the related model's query, so its global scopes (soft deletes, a tenant scope) apply.
+- `lookingUpTogether()` (`LooksUpReferencesTogether`) keeps the values while they are prepared. The first time `prepare()` looks up an identifier or a reference (`find()` and `fromReference()`, through `lookUp()`), those of every value are resolved together, with one `resolveMany()` per key. An identifier that isn't found that way is looked up on its own: the database may find a row under another spelling than the one its column stores (`01` for `1`, another case under a case-insensitive collation), which `resolveMany()` can't map back, so each identifier that doesn't exist costs one more query. On a column that isn't unique, `resolveMany()` keeps the first row of an identifier, as `first()` does. A subclass that overrides `prepare()` looks values up in turn, and one that looks them up in its own methods can call `lookUp($context, $key, $target, $identifier)`.
 - `allows()` returns `true`.
 
 Applications extend it rather than implement the contract from scratch.

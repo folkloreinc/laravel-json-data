@@ -50,6 +50,28 @@ class ReferenceContextTest extends TestCase
         $this->assertNull($context->relation);
     }
 
+    public function test_a_context_at_another_path_keeps_the_rest()
+    {
+        $owner = new ReferencedPrize(['id' => 3]);
+        $context = new ReferenceContext(
+            operation: ReferenceOperation::Write,
+            key: 'media',
+            target: JsonReference::to(ReferencedMedia::class)->by('uid'),
+            ownerClass: ReferencedPrize::class,
+            owner: $owner,
+            attribute: 'data',
+            relation: 'medias',
+        );
+
+        $atPath = $context->withPath('gallery.2');
+
+        $this->assertNull($context->path);
+        $this->assertSame('gallery.2', $atPath->path);
+        $this->assertEquals($context, $atPath->withPath(null));
+        $this->assertSame($owner, $atPath->owner);
+        $this->assertSame('medias', $atPath->relation);
+    }
+
     public function test_a_refusal_names_the_owner_the_model_and_the_path()
     {
         $context = new ReferenceContext(
