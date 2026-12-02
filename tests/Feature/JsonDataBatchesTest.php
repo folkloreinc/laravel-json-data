@@ -223,8 +223,8 @@ class JsonDataBatchesTest extends JsonDataTestCase
 
         $this->artisan('json-data:rewrite-references', [...$arguments, '--dry-run' => true])
             ->expectsTable(
-                ['Model', 'Rows to change', 'References', 'Unresolved, left as they are', 'Not of [id], left as they are'],
-                [[BrandGame::class, 1, 2, 1, 1]],
+                ['Model', 'Rows to change', 'References', 'Unresolved, left as they are', 'Not of [id], left as they are', 'Ambiguous, left as they are'],
+                [[BrandGame::class, 1, 2, 1, 1, 0]],
             )
             ->assertSuccessful();
         $this->assertSame('prize://'.$first->id, json_decode((string) DB::table('games')->where('id', $game->id)->value('data'), true)['prizes'][0]['prize']);
@@ -236,6 +236,52 @@ class JsonDataBatchesTest extends JsonDataTestCase
         $this->assertSame(['prize://first', 'prize://second', 'prize://999'], array_column($data['prizes'], 'prize'));
         $this->assertSame('prize://second', $images['logo']);
         $this->assertSame('first', BrandGame::with('prizes')->find($game->id)?->data['prizes'][0]['prize']->handle);
+    }
+
+    /**
+     * With `--from-column`, a reference whose identifier is also a value of the column the
+     * key is mapped by, such as a handle made of digits, can't be told apart: it is left as
+     * it is and reported, so that a second run changes nothing (#72).
+     */
+    public function test_the_rewrite_command_leaves_the_references_it_cant_tell_apart()
+    {
+        JsonData::map(['prize' => [Prize::class, 'handle']]);
+        $first = $this->prize('first');
+        $second = $this->prize('second');
+        $digits = $this->prize((string) $second->id);
+        $game = $this->storedGame(
+            ['prizes' => [['prize' => 'prize://'.$first->id], ['prize' => 'prize://'.$second->id]]],
+            ['logo' => 'prize://'.$digits->handle],
+        );
+        $arguments = ['--from' => 'prize', '--from-column' => 'id', '--to' => 'prize', '--model' => [BrandGame::class]];
+
+        $this->artisan('json-data:rewrite-references', $arguments)
+            ->expectsTable(
+                ['Model', 'Rows changed', 'References', 'Unresolved, left as they are', 'Not of [id], left as they are', 'Ambiguous, left as they are'],
+                [[BrandGame::class, 1, 1, 0, 0, 2]],
+            )
+            ->expectsOutputToContain('can be of [id] or of [handle]')
+            ->expectsTable(
+                ['Model', 'Row', 'Attribute', 'Path', 'Reference'],
+                [
+                    [BrandGame::class, (string) $game->id, 'data', 'prizes.1.prize', 'prize://'.$second->id],
+                    [BrandGame::class, (string) $game->id, 'images', 'logo', 'prize://'.$digits->handle],
+                ],
+            )
+            ->assertSuccessful();
+
+        $data = json_decode((string) DB::table('games')->where('id', $game->id)->value('data'), true);
+        $images = json_decode((string) DB::table('games')->where('id', $game->id)->value('images'), true);
+        $this->assertSame(['prize://first', 'prize://'.$second->id], array_column($data['prizes'], 'prize'));
+        $this->assertSame('prize://'.$digits->handle, $images['logo']);
+
+        // A second run changes nothing
+        $this->artisan('json-data:rewrite-references', [...$arguments, '--dry-run' => true])
+            ->expectsTable(
+                ['Model', 'Rows to change', 'References', 'Unresolved, left as they are', 'Not of [id], left as they are', 'Ambiguous, left as they are'],
+                [[BrandGame::class, 0, 0, 0, 1, 2]],
+            )
+            ->assertSuccessful();
     }
 
     /**
