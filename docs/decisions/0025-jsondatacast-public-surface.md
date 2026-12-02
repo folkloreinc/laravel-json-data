@@ -1,6 +1,6 @@
 # 0025: The supported surface of `JsonDataCast` at 1.0
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-02
 - Issue: [#57](https://github.com/folkloreinc/laravel-json-data/issues/57)
 
@@ -10,7 +10,7 @@
 
 This proposal lists each member that is reachable from outside today, what it should be at 1.0, why, and who uses it. The consumers were searched on 2026-12-02 in laravel-folklore (`v2.x`) and in the projects of the Folklore workspace (`urbania.ca`, `urbania.media`, `niche`, `contests`, `micromag-kiosk`, `vini-vins.com`, `signelaval.com` and the others), outside `vendor/`. Most sites still use laravel-folklore 1.x's own cast, `Folklore\Eloquent\JsonDataCast` 1.x: their calls are listed because they will reach this class when they upgrade.
 
-Nothing is changed by this proposal. Nicolas decides from the tables below; the decision then becomes the change.
+Nothing was changed by the proposal. Nicolas decided on 2026-12-02, from the tables below; the decision is recorded in [Decision](#decision), and its implementation is a separate change.
 
 ## Proposal
 
@@ -49,15 +49,51 @@ Every option the cast reads from a declaration is documented, and any other is i
 
 `PathPattern` (#58), `Contracts\CachesJsonDataSchema` (#63) and `Contracts\LooksUpReferencesTogether` with `ReferenceContext::withPath()` (#65) are public API; `JsonDataRegistry` (#56) and `Support\Paths` are `@internal`.
 
+## Decision
+
+Guiding rule: **the public API is as small as possible.** This is still an alpha, so a member with one known caller moves now, without a deprecation; only the members that sites reach when they leave laravel-folklore 1.x go through one.
+
+1. **The class stays non-`final` at 1.0.** Every member outside `get()`, `set()` and the public members below is `@internal`, the `protected static` methods included. `final` and the split of the class come in 2.0.
+2. **`syncRelations($model, $only, $pretend)` stays public** and returns, by relation name, a `Folklore\JsonData\SyncPlan`: a `final`, readonly value object instead of an array. It has what the known consumers read, and what `json-data:sync-references --dry-run` prints:
+
+   | Property | Type | Read by |
+   |---|---|---|
+   | `relation` | `string`, the relation's name, also the key of the plan | The command (`-v` lines) |
+   | `ids` | `list<int\|string>`, the keys of the referenced models | laravel-folklore `Upgrade.php` and its tests |
+   | `sync` | `bool`, the relation's `sync` option | laravel-folklore `Upgrade.php` (`relation.sync`) |
+   | `changed` | `bool\|null`: null when a callback syncs the relation without saying what it synced, or without `pretend` | laravel-folklore `Upgrade.php`, the command |
+   | `attach`, `detach`, `delete` | `list<int\|string>`, empty without `pretend` | The command (counts and `-v` lines) |
+   | `unresolved` | `list<JsonReferenceEntry>`, empty without `pretend` | The command (`-v` lines) |
+
+   Dropped from the array: **`relation` as the array of the declaration's options**, of which consumers read only `sync`, which becomes its own property: the options are the cast's normal form, `@internal` (item 1); and **`current`**, the keys the relation holds before the sync, which nothing reads: it is the input of `attach`, `detach` and `delete`, which say what changes.
+3. **`getValueWithUnresolvedReferences()` becomes `JsonData::withUnresolvedReferences($model, $attribute)`.** The cast's method is `@internal` at once, without a deprecation: laravel-folklore `v2.x` is its only caller, and follows in [folkloreinc/laravel-folklore#246](https://github.com/folkloreinc/laravel-folklore/issues/246).
+4. **`JsonData::stored($model, $attribute, withPending: true)`** is the public form of `storedWithPending()`. `stored()`, `storedWithPending()`, `load()` and `references()` on the cast are `@internal`; `JsonData::stored()`, `JsonData::load()` and `JsonData::references()` are the public entries.
+5. **`MEDIAS_HANDLE`, `getPathFromItem()` and `getRelationAndIdFromPath()` stay public and `@deprecated`**, removed in 2.0, as proposed: sites reach them when they leave laravel-folklore 1.x. The helpers point to `JsonData::reference()` and `JsonData::parse()`.
+6. **The options of the declarations hook:** `properties` is documented in the options table. Unknown options are ignored, not refused.
+7. **Added this round, as proposed:** `PathPattern`, `Contracts\CachesJsonDataSchema`, `Contracts\LooksUpReferencesTogether` and `ReferenceContext::withPath()` are public; `JsonDataRegistry` and `Support\Paths` are `@internal`.
+
 ## Options not kept
 
 - **`final` at 1.0**: breaks laravel-folklore's `Folklore\Eloquent\JsonDataCast`, the class sites write in `$casts`, until its 3.0.
 - **Splitting the class (resolver, writer with the pending store, syncer) before 1.0**: the right shape for 2.0, but a large change that the alphas don't need, once the protected methods are `@internal`. It can be done under `@internal` at any time.
 - **Keeping the protected methods supported**: freezes signatures that #58, #64 and #65 each changed again.
 
-## Consequences, if accepted
+## Consequences
 
-- `@internal` on the members above, and `JsonData::withUnresolvedReferences()` and `JsonData::stored(..., withPending: true)` added, with the cast's methods deprecated.
-- A `SyncPlan` value object for `syncRelations(..., pretend: true)`: breaking for laravel-folklore's `Upgrade.php`, which reads the plan as an array (a linked PR there).
-- `properties` documented in the options table.
-- laravel-folklore and `vini-vins.com` replace `JsonDataCast::stored()` with `JsonData::stored()`.
+In this package, one change, with its changelog entries under **Breaking changes** where they break:
+
+- `@internal` on every member of `JsonDataCast` outside `get()`, `set()`, `syncRelations()` and the deprecated 1.x members; `getValueWithUnresolvedReferences()` is `@internal` without a deprecation.
+- `JsonData::withUnresolvedReferences()` and the `withPending` argument of `JsonData::stored()` are added.
+- `SyncPlan` is added, and `syncRelations()` returns it instead of an array. The sync command reads it.
+- `properties` is documented in the options table of the declarations hook.
+
+What laravel-folklore has to change, for [folkloreinc/laravel-folklore#246](https://github.com/folkloreinc/laravel-folklore/issues/246), when it requires the alpha that ships this:
+
+- `Repositories/Entities.php:630,976`: `JsonDataCast::getValueWithUnresolvedReferences($model, $attribute)` becomes `JsonData::withUnresolvedReferences($model, $attribute)`; drop the two entries of `phpstan-baseline.neon` that name the old method.
+- `Upgrade/Upgrade.php:563-564`: the plan is a `SyncPlan`: `$plan['changed'] ?? false` becomes `$plan->changed`.
+- `Upgrade/Upgrade.php:826-833`: `$plan['relation']['sync'] ?? true` becomes `$plan->sync`, and `$plan['ids']` becomes `$plan->ids`.
+- `tests/Feature/Eloquent/JsonDataCastTest.php:204-206`, and any other test that reads a plan: `$map['medias']['ids']` becomes `$map['medias']->ids`.
+- `tests/Unit/Eloquent/JsonDataCastPathsTest.php`: `JsonDataCast::normalizeJsonDataRelations()` is `@internal`; the test asserts the normal form through `JsonData::referencePaths()` instead.
+- Nothing for its subclass `Folklore\Eloquent\JsonDataCast`, which overrides no protected method, and nothing for its calls of `JsonData::stored()`, which are already the public form.
+
+A site that calls `JsonDataCast::stored()` or `storedWithPending()` switches to `JsonData::stored()`, with `withPending: true` for the second.
