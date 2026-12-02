@@ -4,7 +4,11 @@ namespace Folklore\JsonData\Tests\Feature;
 
 use Folklore\JsonData\Exceptions\ReferenceNotAllowed;
 use Folklore\JsonData\JsonData;
+use Folklore\JsonData\ModelReferences;
+use Folklore\JsonData\ReferenceContext;
+use Folklore\JsonData\ReferenceOperation;
 use Folklore\JsonData\Schema\Json;
+use Folklore\JsonData\Tests\Feature\Fixtures\CreatingPrizes;
 use Folklore\JsonData\Tests\Feature\Fixtures\Media;
 use Folklore\JsonData\Tests\Feature\Fixtures\Offer;
 use Folklore\JsonData\Tests\Feature\Fixtures\Prize;
@@ -31,6 +35,7 @@ class JsonDataReferenceQueriesTest extends JsonDataTestCase
     protected function tearDown(): void
     {
         Offer::$schema = null;
+        CreatingPrizes::$prepared = [];
 
         parent::tearDown();
     }
@@ -156,6 +161,72 @@ class JsonDataReferenceQueriesTest extends JsonDataTestCase
         $this->expectException(ReferenceNotAllowed::class);
 
         $offer->save();
+    }
+
+    /**
+     * Only the lookup is grouped: each value is prepared, then allowed, in order, so a
+     * handler whose `prepare()` creates a model doesn't create one after a refused value.
+     */
+    public function test_nothing_is_prepared_after_a_refused_value()
+    {
+        Offer::$schema = fn () => Json::object([
+            'prizes' => Json::list(Json::reference('prize')->using(CreatingPrizes::class)),
+        ]);
+        Prize::create(['handle' => 'first']);
+        Prize::create(['handle' => 'secret']);
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = ['prizes' => ['first', 'secret', 'new:created']];
+
+        try {
+            $offer->save();
+            $this->fail('The secret prize was allowed.');
+        } catch (ReferenceNotAllowed) {
+        }
+
+        $this->assertSame(['first', 'secret'], CreatingPrizes::$prepared);
+        $this->assertFalse(Prize::query()->where('handle', 'created')->exists());
+    }
+
+    public function test_a_handler_that_creates_models_still_looks_up_the_others_together()
+    {
+        Offer::$schema = fn () => Json::object([
+            'prizes' => Json::list(Json::reference('prize')->using(CreatingPrizes::class)),
+        ]);
+        $prizes = $this->prizes();
+        $offer = new Offer(['handle' => 'offer']);
+        $offer->data = ['prizes' => [...array_map(fn (Prize $prize) => $prize->handle, $prizes), 'new:created']];
+
+        [, $queries] = $this->counting(fn () => $offer->save());
+
+        $this->assertSame(1, $this->selectsFrom('prizes', $queries));
+        $this->assertSame(
+            [...array_map(fn (Prize $prize) => 'prize://'.$prize->handle, $prizes), 'prize://created'],
+            JsonData::stored($offer, 'data')['prizes'] ?? null,
+        );
+    }
+
+    /**
+     * On a column that isn't unique, the batch keeps the first row of an identifier, as a
+     * value looked up on its own with `first()` would.
+     */
+    public function test_on_a_column_that_isnt_unique_the_first_row_is_kept()
+    {
+        $first = Prize::create(['handle' => 'same']);
+        Prize::create(['handle' => 'same']);
+        $target = JsonData::target('prize');
+        $this->assertNotNull($target);
+
+        $found = (new ModelReferences)->resolveMany(['same'], new ReferenceContext(
+            operation: ReferenceOperation::Write,
+            key: 'prize',
+            target: $target,
+            ownerClass: Offer::class,
+            owner: null,
+            attribute: 'data',
+        ));
+
+        $this->assertSame($first->id, $found['same']->getKey());
+        $this->assertSame(Prize::query()->where('handle', 'same')->first()?->getKey(), $found['same']->getKey());
     }
 
     /**

@@ -5,6 +5,7 @@ namespace Folklore\JsonData\Tests\Unit\Support;
 use Folklore\JsonData\PathPattern;
 use Folklore\JsonData\Support\Paths;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use LogicException;
 use PHPUnit\Framework\TestCase;
@@ -256,5 +257,21 @@ class PathsTest extends TestCase
         $data = ['body' => ['x.y' => ['content' => 'medias://1']], 'pages' => ['a.b' => ['body' => ['text' => 'Hi']]]];
         $this->assertSame([], Paths::unaddressable(['body.**'], $data));
         $this->assertSame([['pages', 'a.b', 'body']], Paths::unaddressable(['pages.*.body.**'], $data));
+    }
+
+    /**
+     * A model is a value at its path: reached at the end of a pattern, not walked by one
+     * that goes on under it, nor by `**`.
+     */
+    public function test_unaddressable_reaches_a_model_at_the_end_of_a_pattern()
+    {
+        $model = new class extends Model
+        {
+            protected $attributes = ['id' => 1, 'title' => 'x'];
+        };
+
+        $this->assertSame([['cards', 'example.com']], Paths::unaddressable(['cards.*'], ['cards' => ['example.com' => $model]]));
+        $this->assertSame([], Paths::unaddressable(['cards.*.title'], ['cards' => ['example.com' => $model]]));
+        $this->assertSame([], Paths::unaddressable(['cards.*.**'], ['cards' => ['example.com' => $model]]));
     }
 }

@@ -154,9 +154,19 @@ final class JsonSchemaBuilder
         }
         $target = JsonData::target($key);
         $keys = array_values(array_unique([$key, ...(is_null($target) ? [] : JsonData::keysFor($target->model))]));
-        $quoted = array_map(fn (string $key) => preg_quote($key, '/'), $keys);
+        $quoted = array_map(self::quote(...), $keys);
 
         return count($quoted) === 1 ? '^'.$quoted[0].'://.+$' : '^(?:'.implode('|', $quoted).')://.+$';
+    }
+
+    /**
+     * A key, matched literally in an ECMA-262 regular expression, as JSON Schema patterns
+     * are: only its syntax characters are escaped. `preg_quote()` also escapes `-`, which
+     * keys may have and which a JavaScript expression with the `u` flag refuses (`\-`).
+     */
+    private static function quote(string $key): string
+    {
+        return (string) preg_replace('/[\\\\^$.*+?()[\\]{}|\/]/', '\\\\$0', $key);
     }
 
     /**

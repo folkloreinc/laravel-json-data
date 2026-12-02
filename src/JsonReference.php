@@ -128,7 +128,10 @@ final readonly class JsonReference
 
     /**
      * The key name and key type of a model class, memoized per class: a model is
-     * instantiated once to read them, not for each identifier.
+     * instantiated once to read them, not for each identifier. The memo is static, outside
+     * the registry of the application (#56), because it holds what the class declares,
+     * which is the same in every application of a process, as Eloquent's own memos per class
+     * are.
      *
      * @param  class-string<Model>  $model
      * @return array{string, string}

@@ -2,7 +2,8 @@
 
 namespace Folklore\JsonData;
 
-use Folklore\JsonData\Contracts\PreparesManyReferences;
+use Closure;
+use Folklore\JsonData\Contracts\LooksUpReferencesTogether;
 use Folklore\JsonData\Contracts\ReferenceHandler;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -13,20 +14,21 @@ use Illuminate\Database\Eloquent\Model;
  * identifiers, and resolves identifiers with one `whereIn()` on
  * the key's column. Applications extend it for their own keys.
  *
- * The pending values of a key are prepared together (`prepareMany()`): the identifiers and
- * references they hold are looked up through `resolveMany()`, one query per key, the first
- * time `find()` or `fromReference()` needs one, and each value is then prepared with
- * `prepare()`, so that a subclass's `prepare()` still sees every value.
+ * The pending values of a key are looked up together (`lookingUpTogether()`): the first time
+ * `find()` or `fromReference()` looks one up, the identifiers and references of every value
+ * are resolved through `resolveMany()`, one query per key. Each value is still prepared by
+ * `prepare()`, one at a time, and the lookup has no other effect.
  */
-class ModelReferences implements PreparesManyReferences, ReferenceHandler
+class ModelReferences implements LooksUpReferencesTogether, ReferenceHandler
 {
     /**
-     * The values being prepared by `prepareMany()`, and the models their identifiers resolved
-     * to once one was needed, by key and identifier.
+     * The values being looked up together, by context (relation, key and target), and the
+     * models their identifiers resolved to once one was needed, by key and identifier: an
+     * identifier that wasn't found isn't there.
      *
-     * @var array{values: array<string, mixed>, context: ReferenceContext, found: array<string, array<string, Model>>|null}|null
+     * @var array<string, array{values: array<string, mixed>, context: ReferenceContext, found: array<string, array<string, Model>>|null}>
      */
-    private ?array $batch = null;
+    private array $batches = [];
 
     public function prepare(mixed $value, ReferenceContext $context): ?Model
     {
@@ -52,21 +54,21 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
         return null;
     }
 
-    public function prepareMany(array $values, ReferenceContext $context): array
+    public function lookingUpTogether(array $values, ReferenceContext $context, Closure $prepare): mixed
     {
-        // Kept and put back, should preparing a value save another model with this handler
-        $previous = $this->batch;
-        $this->batch = ['values' => $values, 'context' => $context, 'found' => null];
+        // Kept and put back, should preparing a value save another owner with this handler
+        $batch = $this->batchOf($context);
+        $previous = $this->batches[$batch] ?? null;
+        $this->batches[$batch] = ['values' => $values, 'context' => $context, 'found' => null];
 
         try {
-            $prepared = [];
-            foreach ($values as $path => $value) {
-                $prepared[$path] = $this->prepare($value, $context->withPath((string) $path));
-            }
-
-            return $prepared;
+            return $prepare();
         } finally {
-            $this->batch = $previous;
+            if (is_null($previous)) {
+                unset($this->batches[$batch]);
+            } else {
+                $this->batches[$batch] = $previous;
+            }
         }
     }
 
@@ -88,7 +90,8 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
         $models = [];
         foreach ($this->query($target)->whereIn($column, $identifiers)->get() as $model) {
             $identifier = $target->identifierOf($model);
-            if (! is_null($identifier)) {
+            // On a column that isn't unique, the first row, as `first()` would find
+            if (! is_null($identifier) && ! isset($models[$identifier])) {
                 $models[$identifier] = $model;
             }
         }
@@ -112,8 +115,7 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
             return null;
         }
 
-        return $this->batched($entry->key, $entry->identifier)
-            ?? $this->query($target)->where($target->column(), $entry->identifier)->first();
+        return $this->lookUp($context, $entry->key, $target, $entry->identifier);
     }
 
     protected function find(string $identifier, ReferenceContext $context): ?Model
@@ -123,25 +125,39 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
             return null;
         }
 
-        return $this->batched($context->key, $identifier)
-            ?? $this->query($target)->where($target->column(), $identifier)->first();
+        return $this->lookUp($context, $context->key, $target, $identifier);
     }
 
     /**
-     * The model that an identifier of a key resolved to with the other values of
-     * `prepareMany()`: on the first call, the identifiers and references of every value are
-     * resolved together, with one call to `resolveMany()` per key. Null outside
-     * `prepareMany()`, or when the identifier wasn't found that way: the caller then looks it
-     * up on its own, as before.
+     * The model of an identifier of a key: while the values of the context are looked up
+     * together (`lookingUpTogether()`), the first call resolves the identifiers and
+     * references of every value, with one call to `resolveMany()` per key, and an identifier
+     * found that way is answered from it. Otherwise it is looked up on its own: the
+     * database may find a row under another spelling than the one its column stores (`01`
+     * for `1`, or another case under a case-insensitive collation), which `resolveMany()`
+     * can't map back to the identifier, so an identifier the batch didn't find costs one
+     * more query.
      */
-    protected function batched(string $key, string $identifier): ?Model
+    protected function lookUp(ReferenceContext $context, string $key, JsonReference $target, string $identifier): ?Model
     {
-        if (is_null($this->batch)) {
-            return null;
+        $batch = $this->batchOf($context);
+        if (isset($this->batches[$batch])) {
+            $this->batches[$batch]['found'] ??= $this->resolveBatch($this->batches[$batch]['values'], $this->batches[$batch]['context']);
+            $found = $this->batches[$batch]['found'][$key][$identifier] ?? null;
+            if (! is_null($found)) {
+                return $found;
+            }
         }
-        $this->batch['found'] ??= $this->resolveBatch($this->batch['values'], $this->batch['context']);
 
-        return $this->batch['found'][$key][$identifier] ?? null;
+        return $this->query($target)->where($target->column(), $identifier)->first();
+    }
+
+    /**
+     * The values looked up together are those of a relation and key of an owner's attribute.
+     */
+    private function batchOf(ReferenceContext $context): string
+    {
+        return implode('|', [$context->ownerClass, spl_object_id($context->owner ?? $this), $context->attribute, $context->relation ?? '', $context->key, $context->target->describe()]);
     }
 
     /**
@@ -177,7 +193,7 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
 
         $found = [];
         foreach ($groups as $key => $group) {
-            $found[$key] = $this->resolveMany(array_values(array_unique($group['identifiers'])), new ReferenceContext(
+            $models = $this->resolveMany(array_values(array_unique($group['identifiers'])), new ReferenceContext(
                 operation: $context->operation,
                 key: $key,
                 target: $group['target'],
@@ -187,6 +203,7 @@ class ModelReferences implements PreparesManyReferences, ReferenceHandler
                 path: $context->path,
                 relation: $context->relation,
             ));
+            $found[$key] = $models;
         }
 
         return $found;
