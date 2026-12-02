@@ -8,7 +8,7 @@
 
 `JsonDataCast` holds the cast's `get()` and `set()`, the store of pending values, the registration of listeners, batch loading, the sync and its plan, the reference listing and validation on save. It isn't `final` and has some 40 `protected static` methods, and laravel-folklore extends it (`Folklore\Eloquent\JsonDataCast`, which only adds `Macroable`). Under semver, every public or protected member is API once 1.0 ships. Its public statics take and return arrays without types, and the declarations hook reads an array of options, some of them undocumented.
 
-This proposal lists each member that is reachable from outside today, what it should be at 1.0, why, and who uses it. The consumers were searched on 2026-12-02 in laravel-folklore (`v2.x`) and in the projects of the Folklore workspace (`urbania.ca`, `urbania.media`, `niche`, `contests`, `micromag-kiosk`, `vini-vins.com`, `signelaval.com` and the others), outside `vendor/`. Most sites still use laravel-folklore 1.x's own cast, `Folklore\Eloquent\JsonDataCast` 1.x: their calls are listed because they will reach this class when they upgrade.
+This proposal lists each member that is reachable from outside today, what it should be at 1.0, why, and who uses it. The consumers were searched on 2026-12-02 in laravel-folklore (`v2.x`) and in the projects of the Folklore workspace (`urbania.ca`, `urbania.media`, `niche` and client sites), outside `vendor/`. Most sites still use laravel-folklore 1.x's own cast, `Folklore\Eloquent\JsonDataCast` 1.x: their calls are listed because they will reach this class when they upgrade.
 
 Nothing was changed by the proposal. Nicolas decided on 2026-12-02, from the tables below; the decision is recorded in [Decision](#decision), and its implementation is a separate change.
 
@@ -25,17 +25,17 @@ Nothing was changed by the proposal. Nicolas decided on 2026-12-02, from the tab
 | Member | Why | Consumers found |
 |---|---|---|
 | `get()`, `set()` | `CastsAttributes`: Eloquent calls them | Every model that casts with it |
-| `syncRelations($model, $only, $pretend)` | The only way to sync a model written without events, or to plan a sync (`--dry-run`); sites call it from repositories. **Its plan should become a typed `SyncPlan` value object** (per relation: `relation`, `ids`, `current`, `attach`, `detach`, `delete`, `changed`, `unresolved`) before 1.0, or the array shape documented as it is | laravel-folklore `Upgrade.php:516,531,731` (reads `changed`, `ids`, `relation.sync` of the plan) and ~20 tests; `urbania.media` `ProjectsRepository.php:214`; `signelaval.com` (commented out) |
+| `syncRelations($model, $only, $pretend)` | The only way to sync a model written without events, or to plan a sync (`--dry-run`); sites call it from repositories. **Its plan should become a typed `SyncPlan` value object** (per relation: `relation`, `ids`, `current`, `attach`, `detach`, `delete`, `changed`, `unresolved`) before 1.0, or the array shape documented as it is | laravel-folklore `Upgrade.php:516,531,731` (reads `changed`, `ids`, `relation.sync` of the plan) and ~20 tests; `urbania.media` `ProjectsRepository.php:214`; a client site (commented out) |
 | `getValueWithUnresolvedReferences($model, $key)` | What a repository merges a partial update into, without losing the references that don't resolve. Better as `JsonData::withUnresolvedReferences()`, beside `JsonData::stored()`, with this method deprecated | laravel-folklore `Repositories/Entities.php:630,976` |
 | `MEDIAS_HANDLE` | Already `@deprecated`, removed in 2.0: kept as it is | `niche` migration `2026_10_25_200001_move_brand_logos_into_images.php:43,77`; laravel-folklore tests |
-| `getPathFromItem()`, `getRelationAndIdFromPath()` | 1.x helpers that sites call. Public and `@deprecated`, pointing to `JsonData::reference()` and `JsonData::parse()`, removed in 2.0 | laravel-folklore `tests/Unit/Eloquent/JsonDataCastPathsTest.php`; `urbania.ca` (3) and `micromag-kiosk` (1) `getPathFromItem()`, through laravel-folklore 1.x |
+| `getPathFromItem()`, `getRelationAndIdFromPath()` | 1.x helpers that sites call. Public and `@deprecated`, pointing to `JsonData::reference()` and `JsonData::parse()`, removed in 2.0 | laravel-folklore `tests/Unit/Eloquent/JsonDataCastPathsTest.php`; `urbania.ca` (3) and a client site (1) `getPathFromItem()`, through laravel-folklore 1.x |
 
 ### `@internal` at 1.0
 
 | Member | Why | Consumers found |
 |---|---|---|
-| `load()`, `references()`, `stored()` | `JsonData::load()`, `JsonData::references()` and `JsonData::stored()` are the documented entries; the cast's are their implementation | `vini-vins.com` `KeepsOtherLocales.php:31` and laravel-folklore `StoredReferencesCheck.php:390` call `JsonDataCast::stored()`: they switch to `JsonData::stored()` |
-| `storedWithPending()` | Already `@internal`. A site needs it to merge into what `fill()` merges into: **propose `JsonData::stored($model, $attribute, withPending: true)`** as its public form | `vini-vins.com` `KeepsOtherLocales.php:38` |
+| `load()`, `references()`, `stored()` | `JsonData::load()`, `JsonData::references()` and `JsonData::stored()` are the documented entries; the cast's are their implementation | A client site and laravel-folklore `StoredReferencesCheck.php:390` call `JsonDataCast::stored()`: they switch to `JsonData::stored()` |
+| `storedWithPending()` | Already `@internal`. A site needs it to merge into what `fill()` merges into: **propose `JsonData::stored($model, $attribute, withPending: true)`** as its public form | A client site |
 | `normalizeJsonDataRelations()` | The normal form of the declarations is the cast's own; consumers read `JsonData::referencePaths()` | laravel-folklore `tests/Unit/Eloquent/JsonDataCastPathsTest.php` only |
 | `preparePending()`, `syncSaved()`, `listenWhenSaving()` | Called by the cast's listeners and the service provider | None |
 | `castAttributesOf()`, `writeTargetFor()`, `handlerFor()` | Already `@internal`; used by `Filler`, the rules and the commands | None |
