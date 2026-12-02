@@ -222,6 +222,9 @@ class JsonDataCast implements CastsAttributes
                 throw InvalidJsonData::unaddressableKey($unaddressable[0]);
             }
 
+            // The paths of the assigned value, walked once, without reading the attributes of
+            // the models in it, which are prepared at their own paths (#64)
+            $paths = Paths::all($value, walkModels: false);
             foreach ($relations as $relation) {
                 foreach (self::paths($relation) as $pattern) {
                     $recursive = self::isRecursive($pattern);
@@ -288,7 +291,7 @@ class JsonDataCast implements CastsAttributes
                         data_set($newValue, $path, self::prepareReference($model, $key, $path, $item, $relation, $relationName));
 
                         return $newValue;
-                    });
+                    }, $paths);
                 }
             }
         }
@@ -677,11 +680,14 @@ class JsonDataCast implements CastsAttributes
         }
 
         $references = [];
+        $paths = null;
         foreach (self::relations($model, $attribute, $value, $model->getAttributes()) as $relation) {
             $relationName = self::relationName($model, $relation, null, null);
             $related = self::acceptedClass($model, $relation, $relationName);
             foreach (self::paths($relation) as $pattern) {
-                foreach (Paths::matching([$pattern], $value) as $path) {
+                // The paths of the value, walked once for every pattern (#64)
+                $paths ??= Paths::all($value);
+                foreach (Paths::matching([$pattern], $value, $paths) as $path) {
                     $item = data_get($value, $path);
                     $entry = is_string($item) ? JsonData::parse($item) : null;
                     if (is_null($entry)) {
@@ -748,6 +754,8 @@ class JsonDataCast implements CastsAttributes
             if (! is_array($value)) {
                 continue;
             }
+            // The paths of the value, walked once for every relation and pattern (#64)
+            $paths = Paths::all($value);
             foreach (self::relations($model, (string) $key, $value, $attributes) as $relation) {
                 if (! ($relation['sync'] ?? true)) {
                     continue;
@@ -758,7 +766,7 @@ class JsonDataCast implements CastsAttributes
                     continue;
                 }
                 $declaredIn[$relationName][] = (string) $key;
-                $found = self::referencedKeys($model, $relationName, self::paths($relation), $value, (string) $key);
+                $found = self::referencedKeys($model, $relationName, self::paths($relation), $value, (string) $key, $paths);
                 $unresolved[$relationName] = array_merge($unresolved[$relationName] ?? [], $found['unresolved']);
                 $relationsMap[$relationName] = [
                     // The options of every declaration of the relation, the first one winning
@@ -996,9 +1004,10 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<int, string|PathPattern>  $paths
      * @param  array<array-key, mixed>  $data
+     * @param  list<int|string>|null  $dataPaths  The paths of the data (`Paths::all()`), when already known.
      * @return array{keys: list<mixed>, unresolved: list<JsonReferenceEntry>}
      */
-    protected static function referencedKeys(Model $model, string $relationName, array $paths, array $data, ?string $attribute = null): array
+    protected static function referencedKeys(Model $model, string $relationName, array $paths, array $data, ?string $attribute = null, ?array $dataPaths = null): array
     {
         $related = self::relatedClass($model, $relationName);
         if (is_null($related)) {
@@ -1008,8 +1017,9 @@ class JsonDataCast implements CastsAttributes
 
         /** @var array<string, list<JsonReferenceEntry>> $byColumn */
         $byColumn = [];
+        $dataPaths ??= Paths::all($data);
         foreach ($paths as $pattern) {
-            foreach (Paths::matching([$pattern], $data) as $path) {
+            foreach (Paths::matching([$pattern], $data, $dataPaths) as $path) {
                 $item = data_get($data, $path);
                 $entry = is_string($item) ? JsonData::parse($item) : null;
                 if (is_null($entry)) {

@@ -5,6 +5,9 @@ namespace Folklore\JsonData\Support;
 use Closure;
 use Folklore\JsonData\PathPattern;
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Enumerable;
+use stdClass;
 
 /**
  * Path patterns over decoded JSON data, as the cast's declarations give them
@@ -17,11 +20,14 @@ use Illuminate\Contracts\Support\Arrayable;
  */
 final class Paths
 {
+    private static int $walks = 0;
+
     /**
      * Calls the reducer for each path of the data that matches one of the patterns, in
      * turn, with the data so far, the path and its value in the data so far. The paths
      * are those of the data it is given, or the given paths (`Paths::all()` of the data
-     * before an earlier reduce): a value the reducer adds isn't visited.
+     * before an earlier reduce): a value the reducer adds isn't visited, and a given path
+     * that the data no longer has is skipped.
      *
      * @param  array<array-key, string|PathPattern>  $patterns
      * @param  Closure(mixed, int|string, mixed): mixed  $reducer
@@ -30,8 +36,13 @@ final class Paths
      */
     public static function reduce(array $patterns, mixed $data, Closure $reducer, ?array $paths = null): array
     {
+        $missing = new stdClass;
         foreach (self::matching($patterns, $data, $paths) as $path) {
-            $data = $reducer($data, $path, data_get($data, $path));
+            $value = data_get($data, $path, $missing);
+            // Given paths may be gone: an earlier reducer replaced the branch they were under
+            if ($value !== $missing) {
+                $data = $reducer($data, $path, $value);
+            }
         }
 
         return (array) $data;
@@ -113,16 +124,24 @@ final class Paths
         $segment = array_shift($segments);
         if (is_null($segment) || str_starts_with($segment, '**')) {
             $ambiguous = array_filter($keys, fn (int|string $key) => is_string($key) && (str_contains($key, '.') || str_contains($key, '*')));
+            // A model at the end of a pattern is reached; `**` doesn't walk into its attributes
+            if ($data instanceof Model && ! is_null($segment)) {
+                $data = null;
+            }
             // `**` matches the paths under the branch, not the branch itself
             if ($data instanceof Arrayable && ! is_null($segment)) {
-                $data = $data->toArray();
+                $data = $data instanceof Enumerable ? $data->all() : $data->toArray();
             }
             $reached = is_null($segment) ? ! is_null($data) : is_array($data) && count($data) > 0;
 
             return count($ambiguous) > 0 && $reached ? [$keys] : [];
         }
+        // A model is prepared at its path: its attributes aren't data of the value
+        if ($data instanceof Model) {
+            return [];
+        }
         if ($data instanceof Arrayable) {
-            $data = $data->toArray();
+            $data = $data instanceof Enumerable ? $data->all() : $data->toArray();
         }
         if (! is_array($data)) {
             return [];
@@ -133,7 +152,7 @@ final class Paths
         $found = [];
         foreach ($children as $key) {
             $value = $data[$key];
-            if (! $pattern->meetsAt(count($keys) + 1, $value instanceof Arrayable ? $value->toArray() : $value)) {
+            if (! $pattern->meetsAt(count($keys) + 1, $value)) {
                 continue;
             }
             array_push($found, ...self::unaddressableUnder($pattern, $segments, $value, [...$keys, $key]));
@@ -147,47 +166,61 @@ final class Paths
      * data with these paths keeps visiting the data as it was: the models a reducer puts
      * in it aren't walked as their arrays by the next patterns.
      *
+     * An arrayable value, such as a model or a collection, is walked as its array. Without
+     * `$walkModels`, as when a value is assigned, a model is a path of its own, whose
+     * attributes aren't read, and a collection is walked as its items.
+     *
      * @return list<int|string>
      */
-    public static function all(mixed $data): array
+    public static function all(mixed $data, bool $walkModels = true): array
     {
-        return array_keys(self::flatten($data));
+        self::$walks++;
+        $paths = [];
+        self::collect($data, '', $walkModels, $paths);
+
+        return array_keys($paths);
     }
 
     /**
-     * Every path of the data, with its value, branches included: a branch, a non-empty
-     * array, maps to null, and its children follow it. An arrayable value, such as a
-     * model or a collection, is walked as its array. Data that isn't iterable has no
-     * paths.
+     * How many times the data of a value was walked for its paths (`all()`), for the tests
+     * that count them.
      *
-     * @return array<int|string, mixed>
+     * @internal
      */
-    private static function flatten(mixed $data, string $prefix = ''): array
+    public static function walks(): int
+    {
+        return self::$walks;
+    }
+
+    /**
+     * Adds the paths of the data under a prefix: a branch, a non-empty array, is followed
+     * by its children. Data that isn't iterable has no paths.
+     *
+     * @param  array<int|string, true>  $paths
+     */
+    private static function collect(mixed $data, string $prefix, bool $walkModels, array &$paths): void
     {
         if (! is_iterable($data)) {
-            return [];
+            return;
         }
 
-        $paths = [];
         foreach ($data as $key => $value) {
             if (! is_int($key) && ! is_string($key)) {
                 continue;
             }
-            if ($value instanceof Arrayable) {
+            $path = $prefix.$key;
+            if (! $walkModels && $value instanceof Model) {
+                $paths[$path] = true;
+
+                continue;
+            }
+            if ($value instanceof Arrayable && ($walkModels || ! $value instanceof Enumerable)) {
                 $value = $value->toArray();
             }
-            $path = $prefix.$key;
-            if (is_array($value) && count($value) > 0) {
-                $paths[$path] = null;
-                // Not array_merge(), which would renumber the integer keys of an object
-                foreach (self::flatten($value, $path.'.') as $child => $childValue) {
-                    $paths[$child] = $childValue;
-                }
-            } else {
-                $paths[$path] = $value;
+            $paths[$path] = true;
+            if ((is_array($value) || $value instanceof Enumerable) && count($value) > 0) {
+                self::collect($value, $path.'.', $walkModels, $paths);
             }
         }
-
-        return $paths;
     }
 }
