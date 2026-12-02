@@ -30,8 +30,8 @@ final readonly class ReferenceContext
     ) {}
 
     /**
-     * The same context at another path: a handler that prepares the values of several paths
-     * together (`PreparesManyReferences`) gives each value its own path.
+     * The same context at another path: the values that a handler looks up together
+     * (`LooksUpReferencesTogether`) are each prepared at their own path.
      */
     public function withPath(?string $path): self
     {

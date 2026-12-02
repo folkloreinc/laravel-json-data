@@ -2,7 +2,7 @@
 
 namespace Folklore\JsonData;
 
-use Folklore\JsonData\Contracts\PreparesManyReferences;
+use Folklore\JsonData\Contracts\LooksUpReferencesTogether;
 use Folklore\JsonData\Contracts\ReferenceHandler;
 use Folklore\JsonData\Exceptions\InvalidJsonData;
 use Folklore\JsonData\Exceptions\InvalidJsonReference;
@@ -406,8 +406,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Turns the pending values of a model into references, before it is saved: the
      * handler of each value's key prepares it and checks that the model may refer to it.
-     * The values of a key whose handler prepares them together (`PreparesManyReferences`)
-     * are given to it at once, so that it looks them up with one query.
+     * The handler of a key that looks up its values together (`LooksUpReferencesTogether`)
+     * finds them with one query; each value is still prepared and allowed in turn.
      */
     public static function preparePending(Model $model): void
     {
@@ -1319,18 +1319,20 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * Turns the pending values of an attribute into references, as `prepareReference()`
-     * describes, through each key's handler. The values that share a relation, a write key and a handler that prepares them
-     * together (`PreparesManyReferences`) are given to its `prepareMany()` at once, so that
-     * it looks them up with one query; `allows()` is then checked for each one. A handler
-     * without it prepares each value on its own.
+     * describes, through each key's handler, in the order of the values: each value is
+     * prepared, then `allows()` is checked for it, so nothing is prepared after a value
+     * that is refused. The values that share a relation, a write key and a handler that
+     * looks them up together (`LooksUpReferencesTogether`) are all known to it while they
+     * are prepared, so that it finds them with one query; only that lookup is grouped.
      *
      * @param  array<array-key, array{value: mixed, relation: array<string, mixed>, relationName: string}>  $values  By path.
      * @return array<array-key, string|null> By path, in the order of the values.
      */
     protected static function prepareValues(Model $model, string $key, array $values, bool $refusable): array
     {
-        $references = [];
-        /** @var array<string, array{handler: PreparesManyReferences&ReferenceHandler, context: ReferenceContext, declared: string, values: array<string, mixed>}> $groups */
+        /** @var array<string, array{handler: ReferenceHandler|null, context: ReferenceContext|null, declared: string}> $steps */
+        $steps = [];
+        /** @var array<string, array{handler: LooksUpReferencesTogether&ReferenceHandler, context: ReferenceContext, declared: string, values: array<string, mixed>}> $groups */
         $groups = [];
         foreach ($values as $path => $item) {
             $path = (string) $path;
@@ -1338,7 +1340,7 @@ class JsonDataCast implements CastsAttributes
             [$writeKey, $target] = self::writeTarget($model, $item['relation'], $relationName);
             $declared = $relationName !== '' ? $relationName : $writeKey;
             if (is_null($target)) {
-                $references[$path] = self::unpreparable($model, $declared);
+                $steps[$path] = ['handler' => null, 'context' => null, 'declared' => $declared];
 
                 continue;
             }
@@ -1353,39 +1355,37 @@ class JsonDataCast implements CastsAttributes
                 relation: $relationName !== '' ? $relationName : null,
             );
             $handler = self::handler($target, $item['relation']);
-            if (! $handler instanceof PreparesManyReferences) {
-                $context = $context->withPath($path);
-                $references[$path] = self::referenceTo($model, $handler, $handler->prepare($item['value'], $context), $context, $declared, $refusable);
-
-                continue;
+            if ($handler instanceof LooksUpReferencesTogether) {
+                // The values of a group share the group's handler, which knows all of them
+                $group = $relationName.'|'.$writeKey.'|'.$target->describe().'|'.$handler::class;
+                $groups[$group] ??= ['handler' => $handler, 'context' => $context, 'declared' => $declared, 'values' => []];
+                $groups[$group]['values'][$path] = $item['value'];
+                $handler = $groups[$group]['handler'];
             }
-
-            $group = $relationName.'|'.$writeKey.'|'.$target->describe().'|'.$handler::class;
-            $groups[$group] ??= ['handler' => $handler, 'context' => $context, 'declared' => $declared, 'values' => []];
-            $groups[$group]['values'][$path] = $item['value'];
+            $steps[$path] = ['handler' => $handler, 'context' => $context, 'declared' => $declared];
         }
 
+        $prepare = function () use ($model, $values, $steps, $refusable): array {
+            $references = [];
+            foreach ($values as $path => $item) {
+                $step = $steps[(string) $path];
+                if (is_null($step['handler']) || is_null($step['context'])) {
+                    $references[$path] = self::unpreparable($model, $step['declared']);
+
+                    continue;
+                }
+                $context = $step['context']->withPath((string) $path);
+                $prepared = $step['handler']->prepare($item['value'], $context);
+                $references[$path] = self::referenceTo($model, $step['handler'], $prepared, $context, $step['declared'], $refusable);
+            }
+
+            return $references;
+        };
         foreach ($groups as $group) {
-            $prepared = $group['handler']->prepareMany($group['values'], $group['context']);
-            foreach (array_keys($group['values']) as $path) {
-                $path = (string) $path;
-                $references[$path] = self::referenceTo(
-                    $model,
-                    $group['handler'],
-                    $prepared[$path] ?? null,
-                    $group['context']->withPath($path),
-                    $group['declared'],
-                    $refusable,
-                );
-            }
+            $prepare = fn (): array => $group['handler']->lookingUpTogether($group['values'], $group['context'], $prepare);
         }
 
-        $ordered = [];
-        foreach (array_keys($values) as $path) {
-            $ordered[$path] = $references[(string) $path];
-        }
-
-        return $ordered;
+        return $prepare();
     }
 
     /**

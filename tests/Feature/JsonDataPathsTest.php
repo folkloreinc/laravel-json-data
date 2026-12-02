@@ -193,6 +193,8 @@ class JsonDataPathsTest extends JsonDataTestCase
                 $this->fail('A reference under a key with a dot or a star was accepted: '.$path);
             } catch (InvalidJsonData $exception) {
                 $this->assertStringContainsString($path, $exception->getMessage());
+                // Refused for its key (#59), not as a model at no reference path (#60)
+                $this->assertStringContainsString('which has a dot or a star', $exception->getMessage());
             }
         }
 

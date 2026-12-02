@@ -172,6 +172,8 @@ class Reference implements ValidationRule, ValidatorAwareRule
             return [];
         }
         $data = $this->validator->getData();
+        // The validator gives the same array while its data doesn't change: PHP compares
+        // two copies of one array without walking it, so this costs nothing per value
         if (! is_null($this->batch) && $this->batch['data'] === $data) {
             return $this->batch['found'];
         }
