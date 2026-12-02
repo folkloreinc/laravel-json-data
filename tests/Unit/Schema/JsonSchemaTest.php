@@ -89,6 +89,21 @@ class JsonSchemaTest extends TestCase
         $this->assertSame(0, preg_match('#'.Json::reference('media')->toJsonSchema()['pattern'].'#', 'prize://12'));
     }
 
+    /**
+     * A JSON Schema pattern is an ECMA-262 expression, which refuses `\-` with the `u`
+     * flag: a key's hyphens aren't escaped.
+     */
+    public function test_a_reference_pattern_escapes_only_the_syntax_characters_of_its_keys()
+    {
+        JsonData::map(['media-item' => [Media::class, 'id'], 'media_item' => Media::class]);
+
+        $pattern = Json::reference('media-item')->toJsonSchema()['pattern'];
+
+        $this->assertSame('^(?:media-item|media_item)://.+$', $pattern);
+        $this->assertSame(1, preg_match('#'.$pattern.'#u', 'media-item://12'));
+        $this->assertSame(0, preg_match('#'.$pattern.'#u', 'media-items://12'));
+    }
+
     public function test_objects_lists_maps_unions_and_documents()
     {
         $this->assertSame(
