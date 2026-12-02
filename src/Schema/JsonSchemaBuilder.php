@@ -3,6 +3,7 @@
 namespace Folklore\JsonData\Schema;
 
 use Folklore\JsonData\Contracts\LocaleResolver;
+use Folklore\JsonData\JsonData;
 use Illuminate\Container\Container;
 
 /**
@@ -142,15 +143,38 @@ final class JsonSchemaBuilder
     }
 
     /**
+     * The pattern of a reference string: of the node's key, or of another key mapped to the
+     * same model, which the cast and the rules keep (`medias://12` at a `media` node); of any
+     * key without one.
+     */
+    private function referencePattern(?string $key): string
+    {
+        if (is_null($key)) {
+            return '^[^:/]+://.+$';
+        }
+        $target = JsonData::target($key);
+        $keys = array_values(array_unique([$key, ...(is_null($target) ? [] : JsonData::keysFor($target->model))]));
+        $quoted = array_map(self::quote(...), $keys);
+
+        return count($quoted) === 1 ? '^'.$quoted[0].'://.+$' : '^(?:'.implode('|', $quoted).')://.+$';
+    }
+
+    /**
+     * A key, matched literally in an ECMA-262 regular expression, as JSON Schema patterns
+     * are: only its syntax characters are escaped. `preg_quote()` also escapes `-`, which
+     * keys may have and which a JavaScript expression with the `u` flag refuses (`\-`).
+     */
+    private static function quote(string $key): string
+    {
+        return (string) preg_replace('/[\\\\^$.*+?()[\\]{}|\/]/', '\\\\$0', $key);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function referenceValue(ReferenceType $node): array
     {
-        $key = $node->getKey();
-        $string = [
-            'type' => 'string',
-            'pattern' => is_null($key) ? '^[^:/]+://.+$' : '^'.preg_quote($key, '/').'://.+$',
-        ];
+        $string = ['type' => 'string', 'pattern' => $this->referencePattern($node->getKey())];
         $properties = $node->getProperties();
         if (count($properties) === 0) {
             return [...$string, 'x-reference' => $this->reference($node)];

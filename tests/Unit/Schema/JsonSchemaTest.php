@@ -3,9 +3,12 @@
 namespace Folklore\JsonData\Tests\Unit\Schema;
 
 use Folklore\JsonData\Exceptions\InvalidJsonData;
+use Folklore\JsonData\JsonData;
 use Folklore\JsonData\Schema\Json;
+use Folklore\JsonData\Tests\Feature\Fixtures\Media;
 use Folklore\JsonData\Tests\Feature\Fixtures\Offer;
 use Folklore\JsonData\Tests\Feature\Fixtures\OfferStatus;
+use Folklore\JsonData\Tests\Feature\Fixtures\Prize;
 use Folklore\JsonData\Tests\TestCase;
 use Illuminate\Database\Eloquent\Model;
 
@@ -69,6 +72,36 @@ class JsonSchemaTest extends TestCase
             Json::string()->max(80)->translatable()->toJsonSchema(),
         );
         $this->assertSame(['de'], array_keys(Json::string()->translatable()->toJsonSchema(['de'])['properties']));
+    }
+
+    /**
+     * #66: the cast and the rules keep a reference of another key of the same model
+     * (`medias://12` at a `media` node), so its JSON Schema accepts it too.
+     */
+    public function test_a_reference_accepts_the_other_keys_of_its_model()
+    {
+        JsonData::map(['media' => [Media::class, 'id'], 'medias' => Media::class, 'prize' => [Prize::class, 'handle']]);
+
+        $this->assertSame('^(?:media|medias)://.+$', Json::reference('media')->toJsonSchema()['pattern']);
+        $this->assertSame('^(?:medias|media)://.+$', Json::reference('medias')->toJsonSchema()['pattern']);
+        $this->assertSame('^prize://.+$', Json::reference('prize')->toJsonSchema()['pattern']);
+        $this->assertSame(1, preg_match('#'.Json::reference('media')->toJsonSchema()['pattern'].'#', 'medias://12'));
+        $this->assertSame(0, preg_match('#'.Json::reference('media')->toJsonSchema()['pattern'].'#', 'prize://12'));
+    }
+
+    /**
+     * A JSON Schema pattern is an ECMA-262 expression, which refuses `\-` with the `u`
+     * flag: a key's hyphens aren't escaped.
+     */
+    public function test_a_reference_pattern_escapes_only_the_syntax_characters_of_its_keys()
+    {
+        JsonData::map(['media-item' => [Media::class, 'id'], 'media_item' => Media::class]);
+
+        $pattern = Json::reference('media-item')->toJsonSchema()['pattern'];
+
+        $this->assertSame('^(?:media-item|media_item)://.+$', $pattern);
+        $this->assertSame(1, preg_match('#'.$pattern.'#u', 'media-item://12'));
+        $this->assertSame(0, preg_match('#'.$pattern.'#u', 'media-items://12'));
     }
 
     public function test_objects_lists_maps_unions_and_documents()
