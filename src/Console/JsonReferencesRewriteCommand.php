@@ -123,21 +123,33 @@ class JsonReferencesRewriteCommand extends Command
             }
         }
 
+        // With --from-column, an identifier that is also a value of the column `from` is
+        // mapped by, such as a handle made of digits, can't be told apart: it may be a
+        // reference the application wrote, or rewritten by a previous run (#72)
+        $mappedTarget = ! is_null($fromColumn) && $readTarget->column() !== $fromTarget->column() ? $fromTarget : null;
+
         $dryRun = (bool) $this->option('dry-run');
         $chunk = max(1, (int) $this->option('chunk'));
         $rows = [];
+        $ambiguous = [];
         foreach ($this->models() as $class) {
-            [$changed, $rewritten, $unresolved, $skipped] = $this->rewrite($class, $from, $readTarget, $to, $toTarget, $chunk, $dryRun);
+            [$changed, $rewritten, $unresolved, $skipped, $ambiguousEntries] = $this->rewrite($class, $from, $readTarget, $to, $toTarget, $chunk, $dryRun, $mappedTarget);
             $rows[] = is_null($fromColumn)
                 ? [$class, $changed, $rewritten, $unresolved + $skipped]
-                : [$class, $changed, $rewritten, $unresolved, $skipped];
+                : [$class, $changed, $rewritten, $unresolved, $skipped, count($ambiguousEntries)];
+            array_push($ambiguous, ...$ambiguousEntries);
         }
 
         $headers = ['Model', $dryRun ? 'Rows to change' : 'Rows changed', 'References', 'Unresolved, left as they are'];
         if (! is_null($fromColumn)) {
             $headers[] = "Not of [{$fromColumn}], left as they are";
+            $headers[] = 'Ambiguous, left as they are';
         }
         $this->table($headers, $rows);
+        if (count($ambiguous) > 0 && ! is_null($mappedTarget)) {
+            $this->warn("These references can be of [{$fromColumn}] or of [{$mappedTarget->column()}], which [{$from}] is mapped by, and were left as they are: rewrite them by hand.");
+            $this->table(['Model', 'Row', 'Attribute', 'Path', 'Reference'], $ambiguous);
+        }
         if ($dryRun) {
             $this->info('Dry run: nothing was written.');
         }
@@ -149,17 +161,19 @@ class JsonReferencesRewriteCommand extends Command
      * Rewrites the references of one model class, in chunks, without model events, and
      * without changing anything else of a row: its `updated_at`, or its empty objects. The
      * identifiers of `from` are read by the column of `$fromTarget`; those that can't be
-     * of it, such as a uid where it is an integer key, are skipped.
+     * of it, such as a uid where it is an integer key, are skipped. Those that are also
+     * values of the column of `$mappedTarget`, when given, are ambiguous and left as they are.
      *
      * @param  class-string<Model>  $class
-     * @return array{int, int, int, int} The rows changed, and the references rewritten, unresolved and skipped.
+     * @return array{int, int, int, int, list<array{class-string<Model>, string, string, string, string}>} The rows changed, the references rewritten, unresolved and skipped, and the ambiguous ones.
      */
-    protected function rewrite(string $class, string $from, JsonReference $fromTarget, string $to, JsonReference $toTarget, int $chunk, bool $dryRun): array
+    protected function rewrite(string $class, string $from, JsonReference $fromTarget, string $to, JsonReference $toTarget, int $chunk, bool $dryRun, ?JsonReference $mappedTarget = null): array
     {
         $changed = 0;
         $rewritten = 0;
         $unresolved = 0;
         $skipped = 0;
+        $ambiguous = [];
 
         (new $class)->newQueryWithoutScopes()->chunkById($chunk, function (Collection $models) use (
             $from,
@@ -167,10 +181,13 @@ class JsonReferencesRewriteCommand extends Command
             $to,
             $toTarget,
             $dryRun,
+            $mappedTarget,
+            $class,
             &$changed,
             &$rewritten,
             &$unresolved,
-            &$skipped
+            &$skipped,
+            &$ambiguous
         ) {
             /** @var array<int, array{Model, list<JsonReferenceEntry>}> $owners */
             $owners = [];
@@ -197,12 +214,20 @@ class JsonReferencesRewriteCommand extends Command
                 return;
             }
 
-            $converted = $this->convert(array_values(array_unique($identifiers)), $fromTarget, $toTarget);
+            $identifiers = array_values(array_unique($identifiers));
+            $existing = is_null($mappedTarget) ? [] : $this->existing($identifiers, $mappedTarget);
+            $converted = $this->convert(array_values(array_diff($identifiers, array_keys($existing))), $fromTarget, $toTarget);
 
             foreach ($owners as [$model, $entries]) {
                 $values = [];
                 foreach ($entries as $entry) {
                     $attribute = (string) $entry->attribute;
+                    if (isset($existing[$entry->identifier])) {
+                        $key = $model->getKey();
+                        $ambiguous[] = [$class, is_scalar($key) ? (string) $key : '', $attribute, (string) $entry->path, (string) $entry];
+
+                        continue;
+                    }
                     if (! isset($converted[$entry->identifier])) {
                         $unresolved++;
 
@@ -231,7 +256,31 @@ class JsonReferencesRewriteCommand extends Command
             }
         });
 
-        return [$changed, $rewritten, $unresolved, $skipped];
+        return [$changed, $rewritten, $unresolved, $skipped, $ambiguous];
+    }
+
+    /**
+     * The identifiers that are values of the target's column, as keys.
+     *
+     * @param  list<string>  $identifiers
+     * @return array<string, true>
+     */
+    protected function existing(array $identifiers, JsonReference $target): array
+    {
+        $identifiers = array_values(array_filter($identifiers, fn (string $identifier) => $target->canIdentify($identifier)));
+        if (count($identifiers) === 0) {
+            return [];
+        }
+        $model = new $target->model;
+        $existing = [];
+        foreach ($model->newQueryWithoutScopes()->whereIn($target->column(), $identifiers)->get() as $found) {
+            $identifier = $target->identifierOf($found);
+            if (! is_null($identifier)) {
+                $existing[$identifier] = true;
+            }
+        }
+
+        return $existing;
     }
 
     /**
