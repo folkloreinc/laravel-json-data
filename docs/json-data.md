@@ -492,6 +492,8 @@ Writing happens in two steps: `set()` sorts the values when they are assigned, a
 
 A model, or a value that the [unwrappers](#unwrapping-values) turn into one, at a path that declares no reference is refused with `InvalidJsonData`, which names its path: nothing would prepare it, and it would be stored as its whole array. This covers a model in a union's object without a discriminator, or with one that isn't a variant ([#60](https://github.com/folkloreinc/laravel-json-data/issues/60)).
 
+The value is walked once for its paths, whatever the number of declared paths ([#64](https://github.com/folkloreinc/laravel-json-data/issues/64)). A model in it is a value at its path, prepared as a whole: its attributes aren't read as an array, nor matched by the paths under it. A collection is walked as its items. A path under a value that an earlier path replaced, such as the `id` of an object written as a reference, is no longer visited.
+
 Until the model is saved, reading the column returns pending values as they were assigned.
 
 ### When the model is saved
