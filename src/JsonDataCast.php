@@ -755,7 +755,7 @@ class JsonDataCast implements CastsAttributes
      *
      * With `pretend`, nothing is written and the model is left as it is: the plan of each
      * relation also says what the sync would change, read from the database, and which
-     * references don't resolve (docs/json-data.md, "Syncing stored rows"). Returns the
+     * references don't resolve (docs/json-data.md, "Planning a sync"). Returns the
      * plan by relation, or null for a value that isn't a model.
      *
      * @param  list<string>|null  $only  The JSON attributes whose relations are synced, or every one.
@@ -837,7 +837,8 @@ class JsonDataCast implements CastsAttributes
                 $owning = self::owningRelation($model, $relationName, $relationClass);
                 $owning->whereNotIn($owning->getRelated()->getQualifiedKeyName(), $ids)->delete();
             }
-            if (isset($relation['sync'])) {
+            // `sync` is true by default; only a callable syncs the relation itself
+            if (isset($relation['sync']) && is_callable($relation['sync'])) {
                 $relation['sync']($relationClass, $ids, $relation);
             } elseif ($relationClass instanceof Relation && self::syncedByHook($model, $relationName, $relationClass, $ids)) {
                 // A callback of JsonData::syncUsing() synced it
@@ -897,7 +898,8 @@ class JsonDataCast implements CastsAttributes
     {
         return new SyncPlan(
             relation: $relationName,
-            ids: array_values(array_filter($item['ids'], fn (mixed $id) => is_int($id) || is_string($id))),
+            // The keys the sync gives the relation, as they are
+            ids: $item['ids'],
             sync: ! isset($item['relation']['sync']) || ! is_callable($item['relation']['sync']),
             changed: $diff['changed'] ?? null,
             attach: $diff['attach'] ?? [],
@@ -936,7 +938,7 @@ class JsonDataCast implements CastsAttributes
                 ->pluck($relationClass->getRelated()->getQualifiedKeyName()));
         }
 
-        $synced = isset($relation['sync']) ? null : JsonData::syncedKeys($model, $relationName, $relationClass);
+        $synced = isset($relation['sync']) && is_callable($relation['sync']) ? null : JsonData::syncedKeys($model, $relationName, $relationClass);
         if (is_null($synced)) {
             return array_merge($diff, ['changed' => null]);
         }
