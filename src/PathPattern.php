@@ -65,7 +65,8 @@ final class PathPattern
             if ($at === '' || array_slice($segments, 0, count($atSegments)) !== $atSegments) {
                 throw InvalidJsonData::invalidPattern($path, "the condition at [{$at}] is not at the first segments of the path");
             }
-            if (in_array('**', $atSegments, true)) {
+            // `**` matches any characters, dots included, in whatever segment it is (`x**`)
+            if (str_contains($at, '**')) {
                 throw InvalidJsonData::invalidPattern($path, "the condition at [{$at}] is under `**`, which matches any number of segments: it has no fixed position");
             }
             if ($key === '') {

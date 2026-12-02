@@ -114,6 +114,8 @@ class PathPatternTest extends TestCase
     {
         return [
             'after **' => ['body.**.media', [['at' => 'body.**', 'key' => 'type', 'in' => ['image']]], 'under `**`'],
+            'after ** in a segment' => ['a.x**.b', [['at' => 'a.x**', 'key' => 'type', 'in' => ['image']]], 'under `**`'],
+            'after ** at the end of a segment' => ['a.**x.b', [['at' => 'a.**x', 'key' => 'type', 'in' => ['image']]], 'under `**`'],
             'not a prefix' => ['blocks.*.media', [['at' => 'items.*', 'key' => 'type', 'in' => ['image']]], 'not at the first segments'],
             'longer than the path' => ['blocks.*', [['at' => 'blocks.*.media', 'key' => 'type', 'in' => ['image']]], 'not at the first segments'],
             'empty at' => ['blocks.*', [['at' => '', 'key' => 'type', 'in' => ['image']]], 'not at the first segments'],

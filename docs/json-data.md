@@ -107,6 +107,8 @@ class Offer extends Model implements HasJsonDataSchema
   ```
 
   A key that leaves out something the schema depends on gives a model the schema of another: when in doubt, return `null`.
+
+  The shared schemas are kept by the application's registry, which a worker (Octane) keeps from one request to the next. The locales of translatable nodes ([Locales](#locales)) are part of the key, so a request with other locales builds its own; anything else the schema reads from the request, such as the user or the tenant, belongs in the key. The registry keeps 256 shared schemas at most and drops the oldest past that, so a key with many values rebuilds schemas instead of growing the worker's memory: a key should have a few values, such as a type.
 - For an attribute whose schema is `null`, or a model without `HasJsonDataSchema`, the cast asks the declarations hook ([Hooks](#hooks)).
 - `JsonData::schema($model, 'data')` returns the schema of an attribute.
 
@@ -417,7 +419,7 @@ A path can apply only to some values, such as the objects of one variant of a [u
 - `at` is a pattern of the first segments of the path: the condition checks the value there. `blocks.*.media` with a condition at `blocks.*` matches `blocks.0.media` when `blocks.0.type` is `image` or `gallery`.
 - `key` is a key of that value, and `in` the values it may have: strings or integers, compared as strings. A value that is missing, or that isn't a string or an integer, doesn't match.
 - Every condition must be met. A schema gives one per union the path is under, outermost first.
-- A condition that can't apply is refused with `InvalidJsonData`, when the declarations are read: an `at` that isn't the first segments of the path, an `at` under `**` (which has no fixed position), an empty key, or no values.
+- A condition that can't apply is refused with `InvalidJsonData`, when the declarations are read: an `at` that isn't the first segments of the path, an `at` with `**` in any of its segments (`x**` too), which has no fixed position, an empty key, or no values.
 
 `Folklore\JsonData\PathPattern` matches declared paths against data, as the cast does, for code that walks the references of a value itself:
 
