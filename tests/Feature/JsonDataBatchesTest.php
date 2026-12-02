@@ -238,6 +238,36 @@ class JsonDataBatchesTest extends JsonDataTestCase
         $this->assertSame('first', BrandGame::with('prizes')->find($game->id)?->data['prizes'][0]['prize']->handle);
     }
 
+    /**
+     * The command changes the references it rewrites and nothing else of the row: not its
+     * `updated_at`, nor the empty objects of the column (#71).
+     */
+    public function test_the_rewrite_command_leaves_the_rest_of_the_row_as_it_is()
+    {
+        JsonData::map(['prize' => [Prize::class, 'handle'], 'prizeid' => Prize::class]);
+        $first = $this->prize('first');
+        $game = $this->storedGame(
+            ['settings' => (object) [], 'prizes' => [['prize' => 'prizeid://'.$first->id, 'options' => (object) []]], 'list' => []],
+            ['logo' => 'prizeid://'.$first->id, 'edits' => (object) []],
+        );
+        DB::table('games')->where('id', $game->id)->update(['updated_at' => '2020-01-01 00:00:00']);
+
+        $this->artisan('json-data:rewrite-references', ['--from' => 'prizeid', '--to' => 'prize', '--model' => [BrandGame::class]])
+            ->assertSuccessful();
+
+        $row = DB::table('games')->where('id', $game->id)->first();
+        $this->assertNotNull($row);
+        $this->assertSame('2020-01-01 00:00:00', (string) $row->updated_at);
+        $data = json_decode((string) $row->data);
+        $images = json_decode((string) $row->images);
+        $this->assertSame('prize://first', $data->prizes[0]->prize);
+        $this->assertSame('prize://first', $images->logo);
+        $this->assertEquals((object) [], $data->settings);
+        $this->assertEquals((object) [], $data->prizes[0]->options);
+        $this->assertSame([], $data->list);
+        $this->assertEquals((object) [], $images->edits);
+    }
+
     public function test_the_rewrite_command_needs_another_column_to_rewrite_a_key_to_itself()
     {
         JsonData::map(['prize' => [Prize::class, 'handle']]);
