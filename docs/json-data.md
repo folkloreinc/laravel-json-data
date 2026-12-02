@@ -145,7 +145,7 @@ Json::object(['blocks' => Json::list(blocks())])->additional(false);
 ```
 
 - **The discriminator** is written by the union, first in the stored object: a variant doesn't declare it. Its values are the keys of the variants.
-- **References.** The references of a variant are declared at the union's path with a [condition](#paths) on the discriminator (`blocks.*[type=image].media`, `blocks.*[type=stack].blocks.*[type=image].media`): they apply only to the stored objects of that type, so two variants can give the same key different shapes, such as a reference in one and an object in another. An object without a discriminator, or with one that isn't a variant, has no references. Variants that declare a property the same way declare it once, with their values in the condition (`blocks.*[type=image|gallery].media`); variants that give it different options declare it once each.
+- **References.** The references of a variant are declared at the union's path (`blocks.*.media`, `blocks.*.blocks.*.media`), with a [condition](#conditions) on the discriminator beside the path, in its `when` option: `['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]`, and one per union for nested unions. They apply only to the stored objects of that type, so two variants can give the same key different shapes, such as a reference in one and an object in another. An object without a discriminator, or with one that isn't a variant, has no references. Variants that declare a property the same way declare it once, with their values in the condition (`'in' => ['image', 'gallery']`); variants that give it different options declare it once each ([decisions/0024](decisions/0024-union-conditions-beside-paths.md)).
 - **Nesting** is built down to a depth: a node holds its children from its construction, so a schema can't contain itself. Each level adds its paths.
 - **`JsonData::fill()`** puts an object given for a union into the variant of its discriminator, or else of the stored object's. An object of the stored type replaces the properties it gives and keeps the others, as an object does; another type starts from nothing, since the stored properties are another variant's. A discriminator that isn't one of the variants is refused with `InvalidJsonData`, and so is a key outside a variant that is `additional(false)`. Defaults are written for the variant.
 - **`Json::rules()`** gives a union the `Union` rule: its discriminator is one of the variants, and its object is checked with the rules of that variant, whose errors are added at their own keys (`blocks.0.body`, `blocks.2.blocks.0.media`). `validated()` keeps the whole object. As `fill()` does, an object without the discriminator, on a stored model, is checked with the variant of the stored object, unless the union is under a list or a map; a new model needs it ([#62](https://github.com/folkloreinc/laravel-json-data/issues/62)).
@@ -375,7 +375,8 @@ This is the shape of laravel-folklore's 1.x `getJsonDataRelations()` and `getJso
 | `logo`, `share.image` | That exact path |
 | `*` | One segment: `gallery.*` matches `gallery.0`, `image.*` matches `image.fr` |
 | `**` | Any number of segments, at any depth: `body.**` matches every value under `body` |
-| `[key=value]`, `[key=a\|b]` | After a segment, a condition: the path matches only when the value at that segment has that key with one of the values. `blocks.*[type=card].video` matches `blocks.0.video` when `blocks.0.type` is `card`. Keys and values are URL-encoded, dots included. A schema writes one after the path of a [union](#unions), on its discriminator |
+
+Every other character matches itself: a key such as `size[w=h]` or `a|b` is a segment like any other.
 
 `**` exists in the 1.x path matcher, but is neither tested nor documented. 2.0 defines it for documents where references can be at any depth, such as ProseMirror JSON. Under `**`:
 
@@ -384,6 +385,36 @@ This is the shape of laravel-folklore's 1.x `getJsonDataRelations()` and `getJso
 - the default handler's `prepare()` is not called on identifiers, since a bare string or number deep in a document is not a reference.
 
 A path joins keys with dots, so it can't address a key that has a dot or a star, such as a [map](#nodes) keyed by domain (`example.com`) or the key `*`. On write, a value that a reference path reaches through such a key is refused with `InvalidJsonData`, which names its path; a key with a dot under a map that holds no reference, or under `**`, is kept as is. Stored data with such keys, written raw, keeps them, and the references under them are not resolved, synced or listed ([#59](https://github.com/folkloreinc/laravel-json-data/issues/59)).
+
+#### Conditions
+
+A path can apply only to some values, such as the objects of one variant of a [union](#unions). Its conditions are data beside the path, in the `when` option of its declaration, not part of the path:
+
+```php
+'blocks.*.media' => [
+    'relation' => 'medias',
+    'when' => [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image', 'gallery']]],
+],
+```
+
+- `at` is a pattern of the first segments of the path: the condition checks the value there. `blocks.*.media` with a condition at `blocks.*` matches `blocks.0.media` when `blocks.0.type` is `image` or `gallery`.
+- `key` is a key of that value, and `in` the values it may have: strings or integers, compared as strings. A value that is missing, or that isn't a string or an integer, doesn't match.
+- Every condition must be met. A schema gives one per union the path is under, outermost first.
+- A condition that can't apply is refused with `InvalidJsonData`, when the declarations are read: an `at` that isn't the first segments of the path, an `at` under `**` (which has no fixed position), an empty key, or no values.
+
+`Folklore\JsonData\PathPattern` matches declared paths against data, as the cast does, for code that walks the references of a value itself:
+
+```php
+use Folklore\JsonData\PathPattern;
+
+$pattern = new PathPattern('blocks.*.media', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]);
+$pattern->matches('blocks.0.media', $data); // true when blocks.0.type is image
+
+PathPattern::matching(['logo', $pattern, ['path' => 'gallery.*', 'when' => []]], $data);
+// ['logo', 'blocks.0.media', 'gallery.0', 'gallery.1'], in the order of the data
+```
+
+`PathPattern::from()` takes a path, an array (`['path' => …, 'when' => […]]`, an entry of the `patterns` of [`referencePaths()`](#reading-the-declared-paths)) or a pattern, and `toArray()` gives the array back. `matching()` takes any of them, walks models and collections in the data as their arrays, and returns each matching path once.
 
 ### Options
 
@@ -398,6 +429,7 @@ A path joins keys with dots, so it can't address a key that has a dot or a star,
 | `lazy` | Deprecated | 1.x: resolve only if the relation is loaded. Batch resolution makes it unneeded ([below](#batch-resolution)); kept with its 1.x meaning until 3.0 |
 | `get`, `set`, `before_set` | Deprecated | Per-path callables. Kept, run before the handler, until 2.0 |
 | `callbacks` | **New** | A resolver of `get`, `set` and `before_set` for a path that doesn't give them: `fn (string $name, string $relationName, Model $model): ?callable` |
+| `when` | **New** | The [conditions](#conditions) the path applies under, such as the variant of a union: a list of `['at' => …, 'key' => …, 'in' => […]]` |
 
 The string-keyed static macros of 1.x (`JsonDataCast::macro('medias:get', …)`, `'App\Models\Game:medias:before_set'`) are laravel-folklore's: its `Folklore\Eloquent\JsonDataCast` keeps them, and its adapter passes them through `callbacks`, so a macro for a relation applies to the paths declared with that relation, before its handler. This package's cast has no macros.
 
@@ -408,11 +440,20 @@ The string-keyed static macros of 1.x (`JsonDataCast::macro('medias:get', …)`,
 ```php
 JsonData::referencePaths($offer, 'data');
 // [
-//     ['relation' => 'medias', 'key' => 'medias', 'paths' => ['image.*', 'gallery.*', 'body.**']],
-//     ['relation' => 'prizes', 'key' => 'prize', 'paths' => ['prizes.*.prize']],
-//     ['relation' => null, 'key' => 'prize', 'paths' => ['source', 'body.**']],
+//     ['relation' => 'medias', 'key' => 'medias', 'paths' => ['image.*', 'blocks.*.media'], 'patterns' => [
+//         ['path' => 'image.*', 'when' => []],
+//         ['path' => 'blocks.*.media', 'when' => [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]],
+//     ]],
+//     ['relation' => 'prizes', 'key' => 'prize', 'paths' => ['prizes.*.prize'], 'patterns' => [
+//         ['path' => 'prizes.*.prize', 'when' => []],
+//     ]],
 // ]
+
+// The paths of a value that the declarations match, with their conditions
+PathPattern::matching(array_merge(...array_column(JsonData::referencePaths($offer, 'data'), 'patterns')), $data);
 ```
+
+- `paths` are the plain [path patterns](#paths), each once, whatever their conditions: under a [union](#unions), they match the objects of every variant. `patterns` gives each path with its [conditions](#conditions) (`when`, empty when it has none), as data that `PathPattern` reads: match them with `PathPattern::matching()` to get the paths the cast reads and writes. A path can appear in more than one pattern, when variants declare it with different options.
 
 - `relation` is the relation the references are synced to. It is `null` for a reference without one (`Json::reference()` without `relation()`, a declaration with a `key` only) and for a relation given as a callable, which names it per value.
 - `key` is the key declared for the paths. It is `null` when the declaration doesn't name one (`Json::relation()`, a 1.x declaration): the references are then written with the first key mapped to the relation's model, or else with the relation's name.

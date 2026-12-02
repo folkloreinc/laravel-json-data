@@ -76,17 +76,23 @@ class JsonDataUnionTest extends JsonDataTestCase
     public function test_a_union_declares_the_references_of_each_variant_under_its_type()
     {
         $paths = array_map(
-            fn (array $reference) => $reference['path'].' '.$reference['key'],
+            fn (array $reference) => [$reference['path'], $reference['key'], $reference['when']],
             Compiler::compile($this->schema())['references'],
         );
 
         $this->assertSame([
-            'blocks.*[type=image].media medias',
-            'blocks.*[type=prize].prize prize',
-            'blocks.*[type=stack].blocks.*[type=image].media medias',
-            'blocks.*[type=stack].blocks.*[type=prize].prize prize',
-            'hero[type=image].media medias',
-            'hero[type=prize].prize prize',
+            ['blocks.*.media', 'medias', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]],
+            ['blocks.*.prize', 'prize', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['prize']]]],
+            ['blocks.*.blocks.*.media', 'medias', [
+                ['at' => 'blocks.*', 'key' => 'type', 'in' => ['stack']],
+                ['at' => 'blocks.*.blocks.*', 'key' => 'type', 'in' => ['image']],
+            ]],
+            ['blocks.*.blocks.*.prize', 'prize', [
+                ['at' => 'blocks.*', 'key' => 'type', 'in' => ['stack']],
+                ['at' => 'blocks.*.blocks.*', 'key' => 'type', 'in' => ['prize']],
+            ]],
+            ['hero.media', 'medias', [['at' => 'hero', 'key' => 'type', 'in' => ['image']]]],
+            ['hero.prize', 'prize', [['at' => 'hero', 'key' => 'type', 'in' => ['prize']]]],
         ], $paths);
     }
 
@@ -253,6 +259,40 @@ class JsonDataUnionTest extends JsonDataTestCase
         Json::union('type', ['text' => Json::object(['type' => Json::string()])]);
     }
 
+    /**
+     * #58: paths are plain, so a property name with `[`, `]`, `=` or `|` is a key like any
+     * other, not a condition.
+     */
+    public function test_a_property_named_with_brackets_is_a_plain_key()
+    {
+        $media = $this->makeMedia();
+        Offer::$schema = fn () => Json::object([
+            'size[w=h]' => Json::reference('medias')->relation('medias'),
+            'blocks' => Json::list(Json::union('type', [
+                'image' => Json::object(['media|alt' => Json::reference('medias')->relation('medias')]),
+            ])),
+        ]);
+
+        $this->assertSame(
+            [['size[w=h]', null], ['blocks.*.media|alt', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]]],
+            array_map(fn (array $reference) => [$reference['path'], $reference['when'] ?? null], Compiler::compile((new Offer)->jsonDataSchema('data') ?? Json::object([]))['references']),
+        );
+
+        $offer = new Offer(['handle' => 'offer']);
+        JsonData::fill($offer, ['size[w=h]' => $media, 'blocks' => [['type' => 'image', 'media|alt' => $media]]]);
+        $offer->save();
+
+        // MySQL and PostgreSQL store the keys in their own order
+        $this->assertEquals([
+            'size[w=h]' => 'medias://'.$media->id,
+            'blocks' => [['type' => 'image', 'media|alt' => 'medias://'.$media->id]],
+        ], $this->rawData($offer));
+        $fresh = Offer::query()->findOrFail($offer->id);
+        $this->assertTrue($fresh->data['size[w=h]']->is($media));
+        $this->assertTrue($fresh->data['blocks'][0]['media|alt']->is($media));
+        $this->assertSame([$media->id], $fresh->medias()->pluck('medias.id')->all());
+    }
+
     public function test_variants_that_share_a_property_declare_it_once()
     {
         $references = Compiler::compile(Json::object([
@@ -264,7 +304,7 @@ class JsonDataUnionTest extends JsonDataTestCase
         ]))['references'];
 
         $this->assertSame([
-            ['path' => 'blocks.*[type=image|gallery].media', 'key' => 'medias', 'relation' => 'medias'],
+            ['path' => 'blocks.*.media', 'key' => 'medias', 'relation' => 'medias', 'when' => [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image', 'gallery']]]],
         ], $references);
     }
 
@@ -278,13 +318,13 @@ class JsonDataUnionTest extends JsonDataTestCase
         ]))['references'];
 
         $this->assertSame([
-            ['path' => 'hero[type=won].prize', 'key' => 'prize', 'relation' => 'prizes'],
-            ['path' => 'hero[type=offered].prize', 'key' => 'prize'],
+            ['path' => 'hero.prize', 'key' => 'prize', 'relation' => 'prizes', 'when' => [['at' => 'hero', 'key' => 'type', 'in' => ['won']]]],
+            ['path' => 'hero.prize', 'key' => 'prize', 'when' => [['at' => 'hero', 'key' => 'type', 'in' => ['offered']]]],
         ], $references);
     }
 
     /**
-     * #50: the path of a variant (`card`'s translatable `video`, `blocks.*[type=card].video.*`)
+     * #50: the path of a variant (`card`'s translatable `video`, `blocks.*.video.*` when `blocks.*` is a `card`)
      * doesn't capture the value of another variant at the same key (`video`'s `video.embed`).
      */
     public function test_a_variant_path_only_applies_to_the_objects_of_its_type()

@@ -2,6 +2,7 @@
 
 namespace Folklore\JsonData\Tests\Unit\Support;
 
+use Folklore\JsonData\PathPattern;
 use Folklore\JsonData\Support\Paths;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Collection;
@@ -65,61 +66,6 @@ class PathsTest extends TestCase
         $this->assertSame([], Paths::matching(['a.b'], ['aXb' => 1]));
         $this->assertSame(['a+b'], Paths::matching(['a+b'], $data));
         $this->assertSame('/^logo\.\(fr\)$/', Paths::expression('logo.(fr)'));
-    }
-
-    public function test_a_condition_matches_only_the_values_whose_key_has_one_of_its_values()
-    {
-        $data = ['blocks' => [
-            ['type' => 'card', 'video' => ['fr' => 'medias://1']],
-            ['type' => 'video', 'video' => ['media' => 'medias://2', 'embed' => ['id' => '3']]],
-            ['video' => ['fr' => 'medias://4']],
-            ['type' => 7, 'video' => ['fr' => 'medias://5']],
-        ]];
-
-        $this->assertSame(['blocks.0.video.fr'], Paths::matching(['blocks.*[type=card].video.*'], $data));
-        $this->assertSame(['blocks.1.video.media'], Paths::matching(['blocks.*[type=video].video.media'], $data));
-        $this->assertSame(
-            ['blocks.0.video.fr', 'blocks.3.video.fr'],
-            Paths::matching(['blocks.*[type=card|7].video.fr'], $data),
-        );
-        $this->assertSame([], Paths::matching(['blocks.*[type=video].video.*.id'], ['blocks' => [['video' => ['embed' => ['id' => 3]]]]]));
-    }
-
-    public function test_conditions_apply_at_their_segment_and_nest()
-    {
-        $data = [
-            'hero' => ['type' => 'image', 'media' => 'medias://1'],
-            'blocks' => [
-                ['type' => 'stack', 'blocks' => [['type' => 'image', 'media' => 'medias://2'], ['type' => 'text', 'media' => 'x']]],
-                ['type' => 'image', 'blocks' => [['type' => 'image', 'media' => 'medias://3']]],
-            ],
-        ];
-
-        $this->assertSame(['hero.media'], Paths::matching(['hero[type=image].media'], $data));
-        $this->assertSame([], Paths::matching(['hero[type=text].media'], $data));
-        $this->assertSame(
-            ['blocks.0.blocks.0.media'],
-            Paths::matching(['blocks.*[type=stack].blocks.*[type=image].media'], $data),
-        );
-    }
-
-    public function test_the_keys_and_values_of_a_condition_are_encoded()
-    {
-        $condition = Paths::condition('kind', ['a.b', 'c|d', 'e]f', 'g h']);
-        $data = ['blocks' => [
-            ['kind' => 'a.b', 'x' => 1],
-            ['kind' => 'c|d', 'x' => 2],
-            ['kind' => 'e]f', 'x' => 3],
-            ['kind' => 'g h', 'x' => 4],
-            ['kind' => 'c', 'x' => 5],
-        ]];
-
-        $this->assertSame('[kind=a%2Eb|c%7Cd|e%5Df|g%20h]', $condition);
-        $this->assertSame(
-            ['blocks.0.x', 'blocks.1.x', 'blocks.2.x', 'blocks.3.x'],
-            Paths::matching(['blocks.*'.$condition.'.x'], $data),
-        );
-        $this->assertSame('blocks.*.x', Paths::withoutConditions('blocks.*'.$condition.'.x'));
     }
 
     public function test_a_path_that_several_patterns_match_is_given_once()
@@ -294,7 +240,7 @@ class PathsTest extends TestCase
             'g' => ['type' => 'image', 'media' => 'medias://3'],
         ]];
 
-        $this->assertSame([['blocks', 'a.b', 'media']], Paths::unaddressable(['blocks.*[type=image].media'], $data));
+        $this->assertSame([['blocks', 'a.b', 'media']], Paths::unaddressable([new PathPattern('blocks.*.media', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]])], $data));
         $this->assertSame(
             [['blocks', 'a.b', 'media'], ['blocks', 'c.d', 'media']],
             Paths::unaddressable(['blocks.*.media'], $data),

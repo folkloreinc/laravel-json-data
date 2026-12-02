@@ -61,6 +61,11 @@ class InvalidJsonData extends InvalidArgumentException
         return new self("The value at [{$path}] is at a reference path, under the key [{$key}], which has a dot or a star: a reference path can't address it. Use a key without them.");
     }
 
+    public static function invalidPattern(string $path, string $reason): self
+    {
+        return new self("Invalid path pattern [{$path}]: {$reason}.");
+    }
+
     public static function invalidSchema(string $message): self
     {
         return new self("Invalid JSON data schema: {$message}");

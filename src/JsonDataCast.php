@@ -362,16 +362,22 @@ class JsonDataCast implements CastsAttributes
     }
 
     /**
-     * The path patterns of a normalized relation.
+     * The path patterns of a normalized relation, with its conditions (`when`).
      *
      * @param  array<string, mixed>  $relation
-     * @return list<string>
+     * @return list<PathPattern>
+     *
+     * @throws InvalidJsonData When its conditions can't apply to its paths.
      */
     protected static function paths(array $relation): array
     {
         $paths = $relation['path'] ?? [];
+        $when = is_array($relation['when'] ?? null) ? $relation['when'] : [];
 
-        return array_values(array_filter(is_array($paths) ? $paths : [$paths], 'is_string'));
+        return array_values(array_map(
+            fn (string $path) => new PathPattern($path, $when),
+            array_filter(is_array($paths) ? $paths : [$paths], 'is_string'),
+        ));
     }
 
     /**
@@ -956,7 +962,7 @@ class JsonDataCast implements CastsAttributes
      * query count (#5): a reference to a row that doesn't exist, or that a global scope
      * hides, isn't synced.
      *
-     * @param  array<int, string>  $paths
+     * @param  array<int, string|PathPattern>  $paths
      * @param  array<array-key, mixed>  $data
      * @return list<mixed>
      */
@@ -969,7 +975,7 @@ class JsonDataCast implements CastsAttributes
      * The keys of relatedKeys(), and the references whose related model isn't found, which
      * aren't synced. The attribute of the data is given to the references in the list.
      *
-     * @param  array<int, string>  $paths
+     * @param  array<int, string|PathPattern>  $paths
      * @param  array<array-key, mixed>  $data
      * @return array{keys: list<mixed>, unresolved: list<JsonReferenceEntry>}
      */
@@ -1486,9 +1492,9 @@ class JsonDataCast implements CastsAttributes
     /**
      * Whether a path pattern is recursive (`body.**`): only mapped keys are references there.
      */
-    protected static function isRecursive(string $pattern): bool
+    protected static function isRecursive(string|PathPattern $pattern): bool
     {
-        return str_contains($pattern, '**');
+        return str_contains(is_string($pattern) ? $pattern : $pattern->path, '**');
     }
 
     /**

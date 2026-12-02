@@ -13,3 +13,4 @@ Decisions 0005 to 0007, 0013 and 0016 were taken in `folklore/laravel-folklore` 
 | [0016](0016-scope-of-unmapped-keys.md) | Unmapped keys keep the scope of 1.x; mapped keys resolve by their column | Accepted |
 | [0022](0022-command-names.md) | Console commands are named under `json-data:` | Accepted |
 | [0023](0023-validating-on-save.md) | Validating a JSON attribute when its model is saved | Proposed |
+| [0024](0024-union-conditions-beside-paths.md) | A union's conditions are data beside its reference paths | Accepted |

@@ -4,7 +4,6 @@ namespace Folklore\JsonData\Schema;
 
 use Folklore\JsonData\Contracts\LocaleResolver;
 use Folklore\JsonData\Exceptions\InvalidJsonData;
-use Folklore\JsonData\Support\Paths;
 use Illuminate\Container\Container;
 use Illuminate\Support\Arr;
 use WeakMap;
@@ -61,43 +60,44 @@ final class Compiler
     /**
      * @param  list<string>  $segments  The path of the node, with `*` for the items of lists and maps.
      * @param  bool  $repeated  Whether the node is under a list, a map or a union, where it has no input key or column of its own.
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when  The conditions of the unions the node is under.
      */
-    private function walk(Type $node, array $segments, bool $repeated): void
+    private function walk(Type $node, array $segments, bool $repeated, array $when = []): void
     {
         if ($repeated && ! is_null($node->getInput())) {
             throw InvalidJsonData::invalidSchema('A node under a list, a map or a union can\'t be read from an input key: ['.implode('.', $segments).'].');
         }
 
         match (true) {
-            $node instanceof ObjectType => $this->walkObject($node, $segments, $repeated),
-            $node instanceof ListType, $node instanceof MapType => $this->walk($node->getOf(), [...$segments, '*'], true),
-            $node instanceof UnionType => $this->walkUnion($node, $segments),
-            $node instanceof ScalarType => $this->walkScalar($node, $segments, $repeated),
-            $node instanceof DocumentType => $this->walkDocument($node, $segments),
+            $node instanceof ObjectType => $this->walkObject($node, $segments, $repeated, $when),
+            $node instanceof ListType, $node instanceof MapType => $this->walk($node->getOf(), [...$segments, '*'], true, $when),
+            $node instanceof UnionType => $this->walkUnion($node, $segments, $when),
+            $node instanceof ScalarType => $this->walkScalar($node, $segments, $repeated, $when),
+            $node instanceof DocumentType => $this->walkDocument($node, $segments, $when),
             default => null,
         };
 
         if ($node instanceof ObjectType || $node instanceof ListType || $node instanceof MapType || $node instanceof AnyType) {
             foreach ($node->getPaths() as $path => $reference) {
-                $this->walkPath($reference, [...$segments, ...explode('.', $path)]);
+                $this->walkPath($reference, [...$segments, ...explode('.', $path)], $when);
             }
         }
     }
 
     /**
-     * The variants of a union, at the union's path with a condition on its discriminator:
-     * a variant's references apply only to the objects of its type (`blocks.*[type=card]`).
+     * The variants of a union, at the union's path, with a condition on its discriminator
+     * beside the paths of their references: a variant's references apply only to the
+     * objects of its type (`blocks.*.media` when `blocks.*` has the `type` `card`).
      *
      * @param  list<string>  $segments
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      */
-    private function walkUnion(UnionType $node, array $segments): void
+    private function walkUnion(UnionType $node, array $segments, array $when): void
     {
         // The root is an object: a union always has a segment of its own
-        $parent = array_slice($segments, 0, -1);
-        $segment = end($segments);
+        $at = implode('.', $segments);
         foreach ($node->getVariants() as $value => $variant) {
-            $condition = Paths::condition($node->getDiscriminator(), [$value]);
-            $this->walk($variant, [...$parent, $segment.$condition], true);
+            $this->walk($variant, $segments, true, [...$when, ['at' => $at, 'key' => $node->getDiscriminator(), 'in' => [(string) $value]]]);
         }
     }
 
@@ -105,8 +105,9 @@ final class Compiler
      * A reference node of `paths()`, at its path under the node it is chained on.
      *
      * @param  list<string>  $segments
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      */
-    private function walkPath(ReferenceType $node, array $segments): void
+    private function walkPath(ReferenceType $node, array $segments, array $when): void
     {
         $path = implode('.', $segments);
         if (! is_null($node->getExtract())) {
@@ -116,13 +117,14 @@ final class Compiler
             throw InvalidJsonData::invalidSchema("A node of paths() can't be read from an input key: [{$path}].");
         }
 
-        $this->addReference($this->reference($node, $node->isTranslatable() ? $path.'.*' : $path));
+        $this->addReference($this->reference($node, $node->isTranslatable() ? $path.'.*' : $path, $when));
     }
 
     /**
      * @param  list<string>  $segments
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      */
-    private function walkObject(ObjectType $node, array $segments, bool $repeated): void
+    private function walkObject(ObjectType $node, array $segments, bool $repeated, array $when): void
     {
         if (count($segments) > 0 && $node->isValidatingOnSave()) {
             throw InvalidJsonData::invalidSchema('validatesOnSave() is an option of the root of a schema: ['.implode('.', $segments).'].');
@@ -137,19 +139,20 @@ final class Compiler
                 }
                 $this->inputs[$input] = [$path, $property];
             }
-            $this->walk($property, $path, $repeated);
+            $this->walk($property, $path, $repeated, $when);
         }
     }
 
     /**
      * @param  list<string>  $segments
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      */
-    private function walkScalar(ScalarType $node, array $segments, bool $repeated): void
+    private function walkScalar(ScalarType $node, array $segments, bool $repeated, array $when): void
     {
         $path = implode('.', $segments);
 
         if ($node instanceof ReferenceType) {
-            $this->addReference($this->reference($node, $node->isTranslatable() ? $path.'.*' : $path));
+            $this->addReference($this->reference($node, $node->isTranslatable() ? $path.'.*' : $path, $when));
         }
 
         $column = $node->getExtract();
@@ -175,20 +178,23 @@ final class Compiler
 
     /**
      * @param  list<string>  $segments
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      */
-    private function walkDocument(DocumentType $node, array $segments): void
+    private function walkDocument(DocumentType $node, array $segments, array $when): void
     {
         foreach ($node->getReferences() as $reference) {
-            $this->addReference($this->reference($reference, implode('.', [...$segments, '**'])));
+            $this->addReference($this->reference($reference, implode('.', [...$segments, '**']), $when));
         }
     }
 
     /**
-     * The declaration of a reference path, as the declarations hook gives it.
+     * The declaration of a reference path, as the declarations hook gives it, with the
+     * conditions of the unions it is under.
      *
+     * @param  list<array{at: string, key: string, in: list<string>}>  $when
      * @return array<string, mixed>
      */
-    private function reference(ReferenceType $node, string $path): array
+    private function reference(ReferenceType $node, string $path, array $when): array
     {
         if ($node->isDeletingUnreferenced() && is_null($node->getRelation())) {
             throw InvalidJsonData::invalidSchema("deletesUnreferenced() deletes the rows of a relation: give the node at [{$path}] one.");
@@ -204,14 +210,16 @@ final class Compiler
             'using' => $node->getUsing(),
             'delete' => $node->isDeletingUnreferenced() ? true : null,
             'properties' => count($properties) > 0 ? $properties : null,
+            'when' => count($when) > 0 ? $when : null,
         ], fn (mixed $option) => ! is_null($option));
     }
 
     /**
      * Adds a reference path once. The variants of a union that declare a property the same
      * way declare it once, with the values of each in the condition of the union
-     * (`blocks.*[type=image|gallery].media`). Two declarations of the same key at the same
-     * path, for the same variants, must be the same.
+     * (`blocks.*.media` when `blocks.*` has the `type` `image` or `gallery`). Two
+     * declarations of the same key at the same path, for the same variants, must be the
+     * same.
      *
      * @param  array<string, mixed>  $declaration
      */
@@ -228,7 +236,11 @@ final class Compiler
 
                 return;
             }
-            if (self::firstPath($existing) === $path && ($existing['key'] ?? null) === ($declaration['key'] ?? null)) {
+            if (
+                self::firstPath($existing) === $path &&
+                ($existing['key'] ?? null) === ($declaration['key'] ?? null) &&
+                ($existing['when'] ?? null) === ($declaration['when'] ?? null)
+            ) {
                 throw InvalidJsonData::invalidSchema("Two nodes declare [{$path}] with different options: the variants of a union that share a property declare it the same way.");
             }
         }
@@ -236,8 +248,9 @@ final class Compiler
     }
 
     /**
-     * Two declarations with the same options whose paths differ only in the values of
-     * one condition, as one declaration with the values of both; or null.
+     * Two declarations with the same paths and options whose conditions differ only in the
+     * values of one condition, at the same segment and on the same key, as one declaration
+     * with the values of both; or null.
      *
      * @param  array<string, mixed>  $existing
      * @param  array<string, mixed>  $declaration
@@ -245,39 +258,31 @@ final class Compiler
      */
     private static function mergeConditions(array $existing, array $declaration): ?array
     {
-        $paths = (array) ($existing['path'] ?? []);
-        $others = (array) ($declaration['path'] ?? []);
-        if (Arr::except($existing, 'path') !== Arr::except($declaration, 'path') || count($paths) !== count($others)) {
+        $when = $existing['when'] ?? null;
+        $other = $declaration['when'] ?? null;
+        if (! is_array($when) || ! is_array($other) || count($when) !== count($other) || Arr::except($existing, 'when') !== Arr::except($declaration, 'when')) {
             return null;
         }
 
-        $merged = [];
-        foreach (array_values($paths) as $index => $path) {
-            $other = array_values($others)[$index];
-            $segments = is_string($path) ? explode('.', $path) : [];
-            $otherSegments = is_string($other) ? explode('.', $other) : [];
-            if (count($segments) !== count($otherSegments)) {
-                return null;
-            }
-            $differing = array_keys(array_diff_assoc($segments, $otherSegments));
-            if (count($differing) !== 1) {
-                return null;
-            }
-            $at = $differing[0];
-            $condition = '/^(.*\\[[^\\]=]+=)([^\\]]*)\\]$/';
-            if (
-                preg_match($condition, $segments[$at], $match) !== 1 ||
-                preg_match($condition, $otherSegments[$at], $otherMatch) !== 1 ||
-                $match[1] !== $otherMatch[1]
-            ) {
-                return null;
-            }
-            $values = array_unique([...explode('|', $match[2]), ...explode('|', $otherMatch[2])]);
-            $segments[$at] = $match[1].implode('|', $values).']';
-            $merged[] = implode('.', $segments);
+        $differing = array_keys(array_filter(array_keys($when), fn (int|string $index) => $when[$index] !== ($other[$index] ?? null)));
+        if (count($differing) !== 1) {
+            return null;
         }
+        $at = array_keys($when)[$differing[0]];
+        $condition = $when[$at];
+        $otherCondition = $other[$at] ?? null;
+        if (
+            ! is_array($condition) || ! is_array($otherCondition) ||
+            ($condition['at'] ?? null) !== ($otherCondition['at'] ?? null) ||
+            ($condition['key'] ?? null) !== ($otherCondition['key'] ?? null)
+        ) {
+            return null;
+        }
+        $values = array_filter([...(array) ($condition['in'] ?? []), ...(array) ($otherCondition['in'] ?? [])], 'is_string');
+        $condition['in'] = array_values(array_unique($values));
+        $when[$at] = $condition;
 
-        return [...$existing, 'path' => is_array($existing['path']) ? $merged : $merged[0]];
+        return [...$existing, 'when' => $when];
     }
 
     /**
