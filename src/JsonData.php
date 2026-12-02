@@ -9,14 +9,16 @@ use Folklore\JsonData\Schema\Compiler;
 use Folklore\JsonData\Schema\Filler;
 use Folklore\JsonData\Schema\ObjectType;
 use Folklore\JsonData\Schema\Schemas;
+use Illuminate\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
+use WeakMap;
 
 /**
- * The global registry of reference keys in JSON data, like Eloquent's morph map
- * (docs/json-data.md, docs/decisions/0005). It is set once, in a service provider:
+ * The registry of reference keys in JSON data, like Eloquent's morph map
+ * (docs/json-data.md, docs/decisions/0005). It is set in a service provider:
  *
  *     JsonData::map([
  *         'media' => JsonReference::to(Media::class)->by('uid')->using(MediaReferences::class),
@@ -26,6 +28,11 @@ use InvalidArgumentException;
  *
  * Without `enforceMap()`, a key that isn't mapped falls back to the relation of the same
  * name on the model that holds it, as in 1.x.
+ *
+ * The keys and the hooks belong to the current application: they are held in its
+ * container, so that a new application, such as the one each test boots, starts without
+ * them, and a service provider that sets them on every boot sets them once per application
+ * (docs/json-data.md, "Hooks").
  */
 final class JsonData
 {
@@ -36,43 +43,11 @@ final class JsonData
     public const string KEY_PATTERN = '[A-Za-z][A-Za-z0-9_-]*';
 
     /**
-     * @var array<string, JsonReference>
-     */
-    private static array $map = [];
-
-    private static bool $enforced = false;
-
-    /**
-     * @var list<Closure(Model, string, mixed, array<array-key, mixed>): (array{references?: iterable<mixed>, columns?: array<string, string>}|null)>
-     */
-    private static array $declarers = [];
-
-    /**
-     * The callback of `unwrapUsing()`, asked last.
+     * The registry of the application that was last resolved, by its container.
      *
-     * @var (Closure(object, JsonReference|null): mixed)|null
+     * @var WeakMap<Container, JsonDataRegistry>|null
      */
-    private static ?Closure $unwrapper = null;
-
-    /**
-     * The callbacks of `unwrapFirstUsing()`, the last added first.
-     *
-     * @var list<Closure(object, JsonReference|null): mixed>
-     */
-    private static array $firstUnwrappers = [];
-
-    /**
-     * @var list<Closure(Model, string, Relation<Model, Model, mixed>, list<mixed>): bool>
-     */
-    private static array $syncers = [];
-
-    /**
-     * The readers of the keys each callback of `syncUsing()` has synced, by the callback's
-     * index in `$syncers`, null for a callback given without one.
-     *
-     * @var list<(Closure(Model, string, Relation<Model, Model, mixed>): (list<mixed>|null))|null>
-     */
-    private static array $syncedReaders = [];
+    private static ?WeakMap $registries = null;
 
     /**
      * Maps keys to their targets. Can be called more than once: a later call adds keys.
@@ -88,14 +63,14 @@ final class JsonData
                 throw InvalidJsonReference::invalidKey($key);
             }
             $target = JsonReference::from($key, $definition);
-            $existing = self::$map[$key] ?? $targets[$key] ?? null;
+            $existing = self::registry()->map[$key] ?? $targets[$key] ?? null;
             if ($existing !== null && ! $existing->equals($target)) {
                 throw InvalidJsonReference::conflictingKey($key, $existing->describe(), $target->describe());
             }
             $targets[$key] = $target;
         }
 
-        self::$map = array_merge(self::$map, $targets);
+        self::registry()->map = array_merge(self::registry()->map, $targets);
     }
 
     /**
@@ -106,12 +81,12 @@ final class JsonData
     public static function enforceMap(array $map = []): void
     {
         self::map($map);
-        self::$enforced = true;
+        self::registry()->enforced = true;
     }
 
     public static function enforcesMap(): bool
     {
-        return self::$enforced;
+        return self::registry()->enforced;
     }
 
     /**
@@ -119,12 +94,12 @@ final class JsonData
      */
     public static function keys(): array
     {
-        return self::$map;
+        return self::registry()->map;
     }
 
     public static function target(string $key): ?JsonReference
     {
-        return self::$map[$key] ?? null;
+        return self::registry()->map[$key] ?? null;
     }
 
     /**
@@ -136,7 +111,7 @@ final class JsonData
     public static function keysFor(Model|string $model): array
     {
         return array_keys(array_filter(
-            self::$map,
+            self::registry()->map,
             fn (JsonReference $target): bool => $target->accepts($model),
         ));
     }
@@ -161,8 +136,8 @@ final class JsonData
         if (preg_match('#^('.self::KEY_PATTERN.')://(\S+)$#', $value, $matches) !== 1) {
             return null;
         }
-        $target = self::$map[$matches[1]] ?? null;
-        if ($target === null && self::$enforced) {
+        $target = self::registry()->map[$matches[1]] ?? null;
+        if ($target === null && self::registry()->enforced) {
             return null;
         }
 
@@ -175,7 +150,7 @@ final class JsonData
     public static function reference(Model $model, ?string $key = null): string
     {
         $key ??= self::keyFor($model) ?? throw InvalidJsonReference::unmappedModel($model::class);
-        $target = self::$map[$key] ?? throw InvalidJsonReference::unmappedKey($key);
+        $target = self::registry()->map[$key] ?? throw InvalidJsonReference::unmappedKey($key);
         if (! $target->accepts($model)) {
             throw InvalidJsonReference::keyForAnotherModel($key, $model::class);
         }
@@ -270,7 +245,7 @@ final class JsonData
      */
     public static function declareUsing(Closure $declarer): void
     {
-        self::$declarers[] = $declarer;
+        self::registry()->declarers[] = $declarer;
     }
 
     /**
@@ -293,7 +268,7 @@ final class JsonData
             return ['references' => $compiled['references'], 'columns' => $compiled['columns']];
         }
 
-        foreach (self::$declarers as $declarer) {
+        foreach (self::registry()->declarers as $declarer) {
             $declared = $declarer($model, $attribute, $value, $attributes);
             if (is_array($declared)) {
                 return [
@@ -367,7 +342,7 @@ final class JsonData
      */
     public static function unwrapUsing(?Closure $unwrapper): void
     {
-        self::$unwrapper = $unwrapper;
+        self::registry()->unwrapper = $unwrapper;
     }
 
     /**
@@ -384,7 +359,7 @@ final class JsonData
      */
     public static function unwrapFirstUsing(Closure $unwrapper): void
     {
-        array_unshift(self::$firstUnwrappers, $unwrapper);
+        array_unshift(self::registry()->firstUnwrappers, $unwrapper);
     }
 
     /**
@@ -398,9 +373,9 @@ final class JsonData
             return $value;
         }
 
-        $unwrappers = self::$firstUnwrappers;
-        if (! is_null(self::$unwrapper)) {
-            $unwrappers[] = self::$unwrapper;
+        $unwrappers = self::registry()->firstUnwrappers;
+        if (! is_null(self::registry()->unwrapper)) {
+            $unwrappers[] = self::registry()->unwrapper;
         }
         foreach ($unwrappers as $unwrapper) {
             $unwrapped = $unwrapper($value, $target);
@@ -429,8 +404,8 @@ final class JsonData
      */
     public static function syncUsing(Closure $syncer, ?Closure $synced = null): void
     {
-        self::$syncers[] = $syncer;
-        self::$syncedReaders[] = $synced;
+        self::registry()->syncers[] = $syncer;
+        self::registry()->syncedReaders[] = $synced;
     }
 
     /**
@@ -440,7 +415,7 @@ final class JsonData
      */
     public static function syncers(): array
     {
-        return self::$syncers;
+        return self::registry()->syncers;
     }
 
     /**
@@ -456,8 +431,8 @@ final class JsonData
      */
     public static function syncedKeys(Model $model, string $relationName, Relation $relation): array|false|null
     {
-        foreach (self::$syncers as $index => $syncer) {
-            $reader = self::$syncedReaders[$index] ?? null;
+        foreach (self::registry()->syncers as $index => $syncer) {
+            $reader = self::registry()->syncedReaders[$index] ?? null;
             if (is_null($reader)) {
                 return null;
             }
@@ -471,18 +446,36 @@ final class JsonData
     }
 
     /**
-     * Forgets every key and hook, and turns `enforceMap()` off. For tests.
-     *
-     * @internal
+     * Forgets every key and hook of the current application, the models added with
+     * `JsonReferencesRewriteCommand::discoverUsing()` included, and turns `enforceMap()`
+     * off. A new application starts without them: a test that boots one needs no flush.
      */
     public static function flush(): void
     {
-        self::$map = [];
-        self::$enforced = false;
-        self::$declarers = [];
-        self::$unwrapper = null;
-        self::$firstUnwrappers = [];
-        self::$syncers = [];
-        self::$syncedReaders = [];
+        $container = Container::getInstance();
+        $container->instance(JsonDataRegistry::class, new JsonDataRegistry);
+        self::$registries = null;
+    }
+
+    /**
+     * The keys and hooks of the current application (`Container::getInstance()`), bound in
+     * its container the first time they are needed. A new application starts with its own.
+     *
+     * @internal
+     */
+    public static function registry(): JsonDataRegistry
+    {
+        $container = Container::getInstance();
+        self::$registries ??= new WeakMap;
+        $registry = self::$registries[$container] ?? null;
+        if (! is_null($registry)) {
+            return $registry;
+        }
+
+        if (! $container->bound(JsonDataRegistry::class)) {
+            $container->instance(JsonDataRegistry::class, new JsonDataRegistry);
+        }
+
+        return self::$registries[$container] = $container->make(JsonDataRegistry::class);
     }
 }

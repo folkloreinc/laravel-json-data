@@ -736,7 +736,15 @@ What the package doesn't know, an application or a package sets once, in a servi
 | `JsonReferencesRewriteCommand::discoverUsing(fn (): iterable)` | Model classes that the rewrite and sync commands look at by default | Its pages and blocks |
 | A `LocaleResolver` bound in the container | The locales of translatable nodes ([Locales](#locales)) | `site.locales` |
 
-`JsonData::flush()` forgets the registry and the hooks, for tests.
+### Across applications
+
+The keys and the hooks belong to the application: `JsonData` keeps them in the container of the current application (`Container::getInstance()`), where the service provider binds them when it registers ([#56](https://github.com/folkloreinc/laravel-json-data/issues/56)). Set them in a service provider's `boot()`, which runs once per application:
+
+- **Tests.** Each test boots a new application, which starts without keys or hooks, and its providers set them again: a hook is registered once per application, `JsonData::map()` keeps the order of the current application, and a key mapped to another target in one test doesn't conflict in the next. A hook that captures the application (`$this->app`) gets the one of its test. A test without an application of its own (a plain PHPUnit test) shares the container left by the previous test: call `JsonData::flush()` in its `setUp()`.
+- **Octane and queue workers.** The application boots once, and its providers set the keys and hooks once: every request or job shares them, Octane's copy of the application for a request included. A key or hook set while handling a request stays for the following ones.
+- **Several calls in one application** add to what is set: calling a hook again in the same application adds a second callback, and mapping a key again to the same target does nothing.
+
+`JsonData::flush()` forgets the keys and the hooks of the current application, and the models of `discoverUsing()`, and turns `enforceMap()` off.
 
 ### Unwrapping values
 

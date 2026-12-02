@@ -2,7 +2,6 @@
 
 namespace Folklore\JsonData\Tests;
 
-use Folklore\JsonData\Console\JsonReferencesRewriteCommand;
 use Folklore\JsonData\JsonData;
 use Folklore\JsonData\JsonDataServiceProvider;
 use Illuminate\Database\Eloquent\Model;
@@ -26,23 +25,13 @@ class TestCase extends BaseTestCase
         return [JsonDataServiceProvider::class];
     }
 
-    /**
-     * The registry of keys and the hooks are static: a new application sets them again.
-     */
-    protected function refreshApplication()
-    {
-        JsonData::flush();
-        JsonReferencesRewriteCommand::flushDiscoverers();
-
-        parent::refreshApplication();
-    }
-
     protected function setUp(): void
     {
         parent::setUp();
 
         // The fixtures declare their JSON attributes through the declarations hook, as
-        // laravel-folklore's adapter of its 1.x declarations does.
+        // laravel-folklore's adapter of its 1.x declarations does. Each test boots a new
+        // application, which starts without keys or hooks (#56)
         JsonData::declareUsing(fn (Model $model, string $attribute, mixed $value, array $attributes) => $model instanceof DeclaresJsonData
             ? [
                 'references' => $model->jsonDataReferences($attribute, $value, $attributes),
@@ -55,14 +44,6 @@ class TestCase extends BaseTestCase
         if ($this->app['config']->get('database.connections.testbench.driver') !== 'sqlite') {
             $this->artisan('db:wipe', ['--database' => 'testbench']);
         }
-    }
-
-    protected function tearDown(): void
-    {
-        JsonData::flush();
-        JsonReferencesRewriteCommand::flushDiscoverers();
-
-        parent::tearDown();
     }
 
     /**

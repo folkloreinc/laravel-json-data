@@ -17,6 +17,17 @@ use stdClass;
 #[Group('core')]
 class JsonDataTest extends TestCase
 {
+    /**
+     * Without an application of its own, the registry is the one of the container left by
+     * the previous test (`Container::getInstance()`).
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        JsonData::flush();
+    }
+
     protected function tearDown(): void
     {
         JsonData::flush();
