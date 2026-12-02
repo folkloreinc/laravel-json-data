@@ -122,12 +122,12 @@ final class Paths
     private static function unaddressableUnder(PathPattern $pattern, array $segments, mixed $data, array $keys): array
     {
         $segment = array_shift($segments);
-        // A model is prepared at its path: its attributes aren't data of the value
-        if ($data instanceof Model) {
-            $data = null;
-        }
         if (is_null($segment) || str_starts_with($segment, '**')) {
             $ambiguous = array_filter($keys, fn (int|string $key) => is_string($key) && (str_contains($key, '.') || str_contains($key, '*')));
+            // A model at the end of a pattern is reached; `**` doesn't walk into its attributes
+            if ($data instanceof Model && ! is_null($segment)) {
+                $data = null;
+            }
             // `**` matches the paths under the branch, not the branch itself
             if ($data instanceof Arrayable && ! is_null($segment)) {
                 $data = $data instanceof Enumerable ? $data->all() : $data->toArray();
@@ -135,6 +135,10 @@ final class Paths
             $reached = is_null($segment) ? ! is_null($data) : is_array($data) && count($data) > 0;
 
             return count($ambiguous) > 0 && $reached ? [$keys] : [];
+        }
+        // A model is prepared at its path: its attributes aren't data of the value
+        if ($data instanceof Model) {
+            return [];
         }
         if ($data instanceof Arrayable) {
             $data = $data instanceof Enumerable ? $data->all() : $data->toArray();
