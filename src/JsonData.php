@@ -317,8 +317,12 @@ final class JsonData
      * doesn't name one: the references are then written with the first key mapped to the
      * relation's model, or else with the relation's name.
      *
+     * `paths` are the plain patterns, whatever their conditions: they match the references
+     * of every variant of a union. `patterns` gives each path with the conditions it applies
+     * under (`when`), as data that `PathPattern::from()` and `PathPattern::matching()` read.
+     *
      * @param  array<array-key, mixed>|null  $value  The value the declarations are read for, which the declarations hook is given; by default, the attribute's stored value.
-     * @return list<array{relation: string|null, key: string|null, paths: list<string>}>
+     * @return list<array{relation: string|null, key: string|null, paths: list<string>, patterns: list<array{path: string, when: list<array{at: string, key: string, in: list<string>}>}>}>
      *
      * @throws InvalidArgumentException When the attribute isn't cast with `JsonDataCast`.
      */
@@ -335,9 +339,16 @@ final class JsonData
             $relationName = is_string($relation['relation'] ?? null) ? $relation['relation'] : null;
             $key = is_string($relation['key'] ?? null) ? $relation['key'] : null;
             $paths = is_array($relation['path'] ?? null) ? array_values(array_filter($relation['path'], 'is_string')) : [];
+            $when = is_array($relation['when'] ?? null) ? $relation['when'] : [];
             $id = serialize([$relationName, $key]);
-            $entries[$id] ??= ['relation' => $relationName, 'key' => $key, 'paths' => []];
+            $entries[$id] ??= ['relation' => $relationName, 'key' => $key, 'paths' => [], 'patterns' => []];
             $entries[$id]['paths'] = array_values(array_unique([...$entries[$id]['paths'], ...$paths]));
+            foreach ($paths as $path) {
+                $pattern = (new PathPattern($path, $when))->toArray();
+                if (! in_array($pattern, $entries[$id]['patterns'], true)) {
+                    $entries[$id]['patterns'][] = $pattern;
+                }
+            }
         }
 
         return array_values($entries);
