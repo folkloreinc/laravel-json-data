@@ -13,14 +13,21 @@ use Illuminate\Support\ServiceProvider;
 /**
  * Registers the config, the locales of translatable nodes, the console commands, and the
  * listener that registers the cast's listeners when a model is saved. The registry of
- * keys and the hooks are static, set by the application or by a package in its own
- * service provider (docs/json-data.md).
+ * keys and the hooks are bound in the application's container, and set by the application
+ * or by a package in its own service provider (docs/json-data.md, "Hooks").
  */
 class JsonDataServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/json-data.php', 'json-data');
+
+        // Bound now, not when first used, so that a copy of the container (Octane's
+        // sandbox of a request) shares it. A provider registered before this one may
+        // have bound it already, by mapping keys in its register()
+        if (! $this->app->bound(JsonDataRegistry::class)) {
+            $this->app->instance(JsonDataRegistry::class, new JsonDataRegistry);
+        }
 
         // Not a singleton, so that the config is read when the locales are needed
         $this->app->bindIf(LocaleResolver::class, ConfigLocaleResolver::class);

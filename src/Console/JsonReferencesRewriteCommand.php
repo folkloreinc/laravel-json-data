@@ -43,11 +43,6 @@ class JsonReferencesRewriteCommand extends Command
     protected $description = 'Rewrite the JSON references of one key to another';
 
     /**
-     * @var list<Closure(): iterable<class-string>>
-     */
-    protected static array $discoverers = [];
-
-    /**
      * Adds models to rewrite and to sync by default (`json-data:rewrite-references`,
      * `json-data:sync-references`), besides those of app/Models, such as the models of a
      * package. The callback runs when the command does, and returns model classes.
@@ -56,7 +51,7 @@ class JsonReferencesRewriteCommand extends Command
      */
     public static function discoverUsing(Closure $models): void
     {
-        static::$discoverers[] = $models;
+        JsonData::registry()->discoverers[] = $models;
     }
 
     /**
@@ -68,17 +63,18 @@ class JsonReferencesRewriteCommand extends Command
      */
     public static function discoverers(): array
     {
-        return static::$discoverers;
+        return JsonData::registry()->discoverers;
     }
 
     /**
-     * Forgets the callbacks of discoverUsing(). For tests.
+     * Forgets the callbacks of discoverUsing(). A new application starts without them, and
+     * `JsonData::flush()` forgets them too.
      *
-     * @internal
+     * @deprecated Use `JsonData::flush()`, or boot a new application.
      */
     public static function flushDiscoverers(): void
     {
-        static::$discoverers = [];
+        JsonData::registry()->discoverers = [];
     }
 
     public function handle(): int

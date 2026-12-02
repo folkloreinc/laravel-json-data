@@ -69,14 +69,6 @@ class JsonDataCast implements CastsAttributes
     private static ?WeakMap $listening = null;
 
     /**
-     * The model classes that have no attribute cast with this cast, which the service
-     * provider's `saving` listener skips without looking at their casts again (#37).
-     *
-     * @var array<class-string<Model>, true>
-     */
-    private static array $uncast = [];
-
-    /**
      * The JSON attributes of a model that changed, recorded while it is being saved: what
      * its `saved` listener syncs. A `saved` listener that runs before the cast's and saves
      * the model again (`saveQuietly()`, as eloquent-sluggable's) syncs its original, so
@@ -1601,11 +1593,11 @@ class JsonDataCast implements CastsAttributes
      */
     public static function listenWhenSaving(Model $model): void
     {
-        if (isset(self::$uncast[$model::class]) || self::isListening($model)) {
+        if (isset(JsonData::registry()->uncast[$model::class]) || self::isListening($model)) {
             return;
         }
         if (count(self::castAttributes($model)) === 0) {
-            self::$uncast[$model::class] = true;
+            JsonData::registry()->uncast[$model::class] = true;
 
             return;
         }
