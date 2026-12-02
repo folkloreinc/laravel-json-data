@@ -9,6 +9,7 @@ use Folklore\JsonData\Tests\Feature\Fixtures\HookingServiceProvider;
 use Folklore\JsonData\Tests\Feature\Fixtures\Media;
 use Folklore\JsonData\Tests\Feature\Fixtures\Offer;
 use Folklore\JsonData\Tests\Feature\Fixtures\Prize;
+use Illuminate\Container\Container;
 
 /**
  * #56: the keys and hooks belong to the application. A test suite boots one per test, and a
@@ -101,5 +102,29 @@ class JsonDataApplicationStateTest extends JsonDataTestCase
         $this->assertSame([], $this->registry()->declarers);
         $this->assertSame([], JsonReferencesRewriteCommand::discoverers());
         $this->assertSame($this->app->make(JsonDataRegistry::class), $this->registry());
+    }
+
+    /**
+     * Octane gives each request a clone of the application booted once by the worker, and
+     * makes it the container's instance: the keys and hooks set at boot are there.
+     */
+    public function test_a_clone_of_the_booted_application_has_its_keys_and_hooks()
+    {
+        $this->bootApplication(['hooking.keys' => ['medias' => Media::class], 'hooking.declares' => true]);
+        $booted = $this->registry();
+
+        $request = clone $this->app;
+        Container::setInstance($request);
+        try {
+            $this->assertSame($booted, $this->registry());
+            $this->assertSame($booted, $request->make(JsonDataRegistry::class));
+            $this->assertSame(['medias'], array_keys(JsonData::keys()));
+            $this->assertCount(1, $this->registry()->declarers);
+            $this->assertCount(1, $this->registry()->syncers);
+            $this->assertCount(1, JsonReferencesRewriteCommand::discoverers());
+            $this->assertSame(['logo'], JsonData::referencePaths(new Offer, 'meta')[0]['paths'] ?? null);
+        } finally {
+            Container::setInstance($this->app);
+        }
     }
 }
