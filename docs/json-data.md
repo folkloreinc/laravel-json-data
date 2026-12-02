@@ -91,6 +91,22 @@ class Offer extends Model implements HasJsonDataSchema
 ```
 
 - The method runs on the instance, so a schema can depend on the model's attributes: the fields of its type, for example. It is memoized per instance and attribute, so a schema that depends on an attribute is built from its value when the schema is first needed. A schema that reads its own JSON attribute while it is built reads it without a schema.
+- A schema is built and compiled once per model. A batch of rows (`JsonData::load()`, the commands) builds it once per row, a whole tree of union variants each time. A model that implements `CachesJsonDataSchema` gives a key for each attribute's schema, `jsonDataSchemaKey(string $attribute): ?string`: what the schema depends on, such as the attribute that chooses its type, or a constant when it depends on nothing. The models of its class that give the same key share one schema, built and compiled once per application; `null` builds the model's own ([#63](https://github.com/folkloreinc/laravel-json-data/issues/63)).
+
+  ```php
+  class Page extends Model implements CachesJsonDataSchema
+  {
+      public function jsonDataSchemaKey(string $attribute): ?string
+      {
+          // The fields of a page depend on its type only
+          $type = $this->getAttributes()['type'] ?? null;
+
+          return is_string($type) ? $type : null;
+      }
+  }
+  ```
+
+  A key that leaves out something the schema depends on gives a model the schema of another: when in doubt, return `null`.
 - For an attribute whose schema is `null`, or a model without `HasJsonDataSchema`, the cast asks the declarations hook ([Hooks](#hooks)).
 - `JsonData::schema($model, 'data')` returns the schema of an attribute.
 

@@ -2,12 +2,16 @@
 
 namespace Folklore\JsonData\Schema;
 
+use Folklore\JsonData\Contracts\CachesJsonDataSchema;
 use Folklore\JsonData\Contracts\HasJsonDataSchema;
+use Folklore\JsonData\JsonData;
 use Illuminate\Database\Eloquent\Model;
 use WeakMap;
 
 /**
- * The schemas of the models' JSON attributes, memoized per instance and attribute.
+ * The schemas of the models' JSON attributes, memoized per instance and attribute, and,
+ * for a model that gives a key (`CachesJsonDataSchema`), per class, attribute and key in
+ * the registry of the application (#63).
  *
  * @internal
  */
@@ -33,10 +37,22 @@ final class Schemas
             return $memo[$attribute] === false ? null : $memo[$attribute];
         }
 
+        $key = $model instanceof CachesJsonDataSchema ? $model->jsonDataSchemaKey($attribute) : null;
+        $shared = is_null($key) ? null : $model::class."\0".$attribute."\0".$key;
+        $registry = JsonData::registry();
+        if (! is_null($shared) && array_key_exists($shared, $registry->schemas)) {
+            self::$schemas[$model] = array_merge($memo, [$attribute => $registry->schemas[$shared]]);
+
+            return $registry->schemas[$shared];
+        }
+
         // false while it is built
         $memo[$attribute] = false;
         self::$schemas[$model] = $memo;
         $schema = $model->jsonDataSchema($attribute);
+        if (! is_null($shared)) {
+            $registry->schemas[$shared] = $schema;
+        }
         // Read again: building it may have memoized the schemas of other attributes
         self::$schemas[$model] = array_merge(self::$schemas[$model], [$attribute => $schema]);
 

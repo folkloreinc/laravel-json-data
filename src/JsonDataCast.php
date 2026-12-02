@@ -6,6 +6,8 @@ use Folklore\JsonData\Contracts\ReferenceHandler;
 use Folklore\JsonData\Exceptions\InvalidJsonData;
 use Folklore\JsonData\Exceptions\InvalidJsonReference;
 use Folklore\JsonData\Exceptions\ReferenceNotAllowed;
+use Folklore\JsonData\Schema\Compiler;
+use Folklore\JsonData\Schema\ObjectType;
 use Folklore\JsonData\Schema\RuleBuilder;
 use Folklore\JsonData\Schema\Schemas;
 use Folklore\JsonData\Support\Paths;
@@ -77,6 +79,14 @@ class JsonDataCast implements CastsAttributes
      * @var WeakMap<Model, list<string>>|null
      */
     private static ?WeakMap $changing = null;
+
+    /**
+     * The normalized declarations of each schema (`relations()`), memoized with its
+     * compilation.
+     *
+     * @var WeakMap<ObjectType, list<array<string, mixed>>>|null
+     */
+    private static ?WeakMap $schemaRelations = null;
 
     /**
      * Cast the given value.
@@ -342,7 +352,24 @@ class JsonDataCast implements CastsAttributes
      */
     protected static function relations(Model $model, string $key, mixed $value, array $attributes): array
     {
-        $declared = JsonData::declarations($model, $key, $value, $attributes)['references'];
+        // A schema's declarations don't depend on the value: normalized once per schema (#63)
+        $schema = Schemas::for($model, $key);
+        if (! is_null($schema)) {
+            self::$schemaRelations ??= new WeakMap;
+
+            return self::$schemaRelations[$schema] ??= self::normalizedRelations(Compiler::compile($schema)['references']);
+        }
+
+        return self::normalizedRelations(JsonData::declarations($model, $key, $value, $attributes)['references']);
+    }
+
+    /**
+     * Declared references, normalized: one entry per relation and options, with its paths.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function normalizedRelations(mixed $declared): array
+    {
         $relations = [];
         foreach (self::normalizeJsonDataRelations(is_array($declared) || $declared instanceof Collection ? $declared : []) as $relation) {
             if (is_array($relation)) {
