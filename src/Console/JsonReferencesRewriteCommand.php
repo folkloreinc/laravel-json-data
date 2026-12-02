@@ -146,7 +146,8 @@ class JsonReferencesRewriteCommand extends Command
     }
 
     /**
-     * Rewrites the references of one model class, in chunks, without model events. The
+     * Rewrites the references of one model class, in chunks, without model events, and
+     * without changing anything else of a row: its `updated_at`, or its empty objects. The
      * identifiers of `from` are read by the column of `$fromTarget`; those that can't be
      * of it, such as a uid where it is an integer key, are skipped.
      *
@@ -208,8 +209,10 @@ class JsonReferencesRewriteCommand extends Command
                         continue;
                     }
                     if (! array_key_exists($attribute, $values)) {
+                        // Decoded into objects, so that the empty objects of the column stay
+                        // objects (#71)
                         $raw = $model->getAttributes()[$attribute] ?? null;
-                        $values[$attribute] = is_string($raw) ? json_decode($raw, true) : null;
+                        $values[$attribute] = is_string($raw) ? json_decode($raw) : null;
                     }
                     data_set($values[$attribute], (string) $entry->path, $to.'://'.$converted[$entry->identifier]);
                     $rewritten++;
@@ -219,7 +222,8 @@ class JsonReferencesRewriteCommand extends Command
                 }
                 $changed++;
                 if (! $dryRun) {
-                    $model->newQueryWithoutScopes()->whereKey($model->getKey())->update(array_map(
+                    // With the query builder, which doesn't touch `updated_at` (#71)
+                    $model->newQueryWithoutScopes()->whereKey($model->getKey())->toBase()->update(array_map(
                         fn (mixed $value) => json_encode($value, JSON_THROW_ON_ERROR),
                         $values,
                     ));
