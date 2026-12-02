@@ -127,7 +127,7 @@ class JsonDataWalksTest extends JsonDataTestCase
 
         [$walks, $plan] = $this->walks(fn () => JsonDataCast::syncRelations($offers[0], null, true));
         $this->assertSame(1, $walks);
-        $this->assertSame([$media->id], $plan['medias']['ids'] ?? null);
+        $this->assertSame([$media->id], $plan['medias']?->ids ?? null);
     }
 
     /**

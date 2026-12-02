@@ -4,7 +4,6 @@ namespace Folklore\JsonData\Tests\Feature;
 
 use Folklore\JsonData\Exceptions\InvalidJsonData;
 use Folklore\JsonData\JsonData;
-use Folklore\JsonData\JsonDataCast;
 use Folklore\JsonData\Schema\Compiler;
 use Folklore\JsonData\Schema\Json;
 use Folklore\JsonData\Schema\ObjectType;
@@ -236,7 +235,7 @@ class JsonDataValidatesOnSaveTest extends JsonDataTestCase
         $this->assertNull(JsonData::stored($offer, 'data')['prize'] ?? null);
 
         $prize = Prize::create(['handle' => 'grand-prize']);
-        $offer->data = array_merge(JsonDataCast::storedWithPending($offer, 'data') ?? [], ['quantity' => 2]);
+        $offer->data = array_merge(JsonData::stored($offer, 'data', withPending: true) ?? [], ['quantity' => 2]);
         $offer->save();
 
         $this->assertSame('prize://grand-prize', $this->rawData($offer)['prize'] ?? null);
@@ -283,7 +282,7 @@ class JsonDataValidatesOnSaveTest extends JsonDataTestCase
         $this->assertSame(0, Offer::query()->count());
 
         $prize = Prize::create(['handle' => 'grand-prize']);
-        $offer->data = array_merge(JsonDataCast::storedWithPending($offer, 'data') ?? [], ['prize' => 'grand-prize']);
+        $offer->data = array_merge(JsonData::stored($offer, 'data', withPending: true) ?? [], ['prize' => 'grand-prize']);
         $offer->save();
 
         $this->assertSame('prize://grand-prize', $this->rawData($offer)['prize'] ?? null);

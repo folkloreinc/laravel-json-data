@@ -449,6 +449,9 @@ PathPattern::matching(['logo', $pattern, ['path' => 'gallery.*', 'when' => []]],
 | `get`, `set`, `before_set` | Deprecated | Per-path callables. Kept, run before the handler, until 2.0 |
 | `callbacks` | **New** | A resolver of `get`, `set` and `before_set` for a path that doesn't give them: `fn (string $name, string $relationName, Model $model): ?callable` |
 | `when` | **New** | The [conditions](#conditions) the path applies under, such as the variant of a union: a list of `['at' => …, 'key' => …, 'in' => […]]` |
+| `properties` | **New** | The names of the properties a reference keeps beside its `id`, as `Json::reference()->properties()` writes them: a value that gives one of them is stored as `{"id": "{key}://{identifier}", …}`, and the `id` is prepared at its own path ([References](#references)). Not applied under `**` |
+
+Any other option is ignored, not refused: 1.x declarations carry options of their own, which an adapter passes through.
 
 The string-keyed static macros of 1.x (`JsonDataCast::macro('medias:get', …)`, `'App\Models\Game:medias:before_set'`) are laravel-folklore's: its `Folklore\Eloquent\JsonDataCast` keeps them, and its adapter passes them through `callbacks`, so a macro for a relation applies to the paths declared with that relation, before its handler. This package's cast has no macros.
 
@@ -528,7 +531,7 @@ A value that can't be prepared throws `InvalidJsonReference` under `enforceMap()
 
 ### Partial updates
 
-`JsonData::fill()` merges its input into the stored value ([Filling](#filling)). laravel-folklore's repositories merge an update into the current value of the column, from `JsonDataCast::getValueWithUnresolvedReferences($model, $attribute)`. References that don't resolve (a lazy relation that isn't loaded, a related row that is gone, a reference the owner may no longer read) are put back before the merge, so that writing the value back doesn't replace them with `null`. This is the 1.1.8 behaviour ([#63](https://github.com/folkloreinc/laravel-folklore/pull/63)), kept.
+`JsonData::fill()` merges its input into the stored value ([Filling](#filling)). A repository that merges an update into the current value of the column takes it from `JsonData::withUnresolvedReferences($model, $attribute)`, as laravel-folklore's do. References that don't resolve (a lazy relation that isn't loaded, a related row that is gone, a reference the owner may no longer read) are put back before the merge, so that writing the value back doesn't replace them with `null`. This is the 1.1.8 behaviour ([#63](https://github.com/folkloreinc/laravel-folklore/pull/63)), kept.
 
 ## Reading
 
@@ -556,6 +559,7 @@ public function bodyMedia(): array
 ```
 
 - A value assigned to a reference path and not saved yet reads as the reference stored before at its path, or `null`, until the model is saved: it is only prepared when the model is saved ([decisions/0013](decisions/0013-defer-prepare-until-saving.md)).
+- `JsonData::stored($model, 'body', withPending: true)` reads those values as they were assigned, at their paths: what `JsonData::fill()` merges its input into, for code that merges into the value the same way.
 - Every reference reads as stored, whether it resolves or not, and under recursive paths (`**`).
 - An attribute that isn't cast with `JsonDataCast` throws an `InvalidArgumentException`. An empty one reads as `null`.
 
@@ -690,18 +694,19 @@ An application can sync a relation itself, instead of the sync by kind of relati
 
 ### Planning a sync
 
-`JsonDataCast::syncRelations($model, $only, pretend: true)` writes nothing and leaves the model as it is: no relation is unset, no memoized value forgotten. It returns the plan of each relation, by name, with what a sync would change, read from the database:
+`JsonDataCast::syncRelations($model, $only, pretend: true)` writes nothing and leaves the model as it is: no relation is unset, no memoized value forgotten. It returns the plan of each relation, by name: a `Folklore\JsonData\SyncPlan`, a final, readonly object, with what a sync would change, read from the database:
 
-| Key | |
+| Property | |
 |---|---|
+| `relation` | The relation's name |
 | `ids` | The keys of the referenced models, as a sync gives them to the relation |
-| `current` | The keys the relation holds: its pivot rows, the foreign key of a `BelongsTo`, the rows of a `HasMany`; or those a `JsonData::syncUsing()` callback says it has synced. `null` when it can't be read |
-| `attach`, `detach` | The keys a sync would add and remove. A `HasMany` only attaches rows without a parent, and never detaches |
+| `sync` | `false` when the relation's `sync` option is a callable that syncs it itself |
+| `attach`, `detach` | The keys a sync would add and remove, compared with the keys the relation holds (its pivot rows, the foreign key of a `BelongsTo`, the rows of a `HasMany`, or those a `JsonData::syncUsing()` callback says it has synced). A `HasMany` only attaches rows without a parent, and never detaches |
 | `delete` | With the `delete` option, the related rows a sync would delete |
 | `changed` | Whether a sync would change something. `null` when a `sync` callable, or a `syncUsing()` callback that can't say what it has synced, would sync the relation |
 | `unresolved` | The references whose model isn't found through its query (`JsonReferenceEntry`, with their attribute, path and relation). They aren't synced |
 
-Without `pretend`, it returns `ids` and `relation` only, as before. Keys are compared as strings, as `sync()` compares them.
+Without `pretend`, a sync returns the same plans, with `relation`, `ids` and `sync`: `changed` is `null` and the lists are empty. Keys are compared as strings, as `sync()` compares them. Its constructor is `@internal`: the cast builds it, and it may get more properties.
 
 ## Reference listing
 

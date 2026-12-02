@@ -250,7 +250,7 @@ class JsonDataCastTest extends JsonDataTestCase
         $game->save();
         $map = JsonDataCast::syncRelations($game);
 
-        $this->assertEqualsCanonicalizing([$imageFr->id, $imageEn->id], $map['medias']['ids']);
+        $this->assertEqualsCanonicalizing([$imageFr->id, $imageEn->id], $map['medias']->ids);
         $this->assertEqualsCanonicalizing([$imageFr->id, $imageEn->id], $game->medias()->get()->modelKeys());
         $this->assertEqualsCanonicalizing([$firstBlock->id, $secondBlock->id], $game->blocks()->pluck('blocks.id')->all());
 
