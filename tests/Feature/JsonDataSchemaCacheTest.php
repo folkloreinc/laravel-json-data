@@ -5,6 +5,7 @@ namespace Folklore\JsonData\Tests\Feature;
 use Folklore\JsonData\JsonData;
 use Folklore\JsonData\Schema\Json;
 use Folklore\JsonData\Schema\ObjectType;
+use Folklore\JsonData\Schema\Schemas;
 use Folklore\JsonData\Schema\UnionType;
 use Folklore\JsonData\Tests\Feature\Fixtures\CachedOffer;
 use Folklore\JsonData\Tests\Feature\Fixtures\Offer;
@@ -135,5 +136,38 @@ class JsonDataSchemaCacheTest extends JsonDataTestCase
     {
         $this->assertNotSame(JsonData::schema(new CachedOffer, 'data'), JsonData::schema(new CachedOffer, 'data'));
         $this->assertSame(2, CachedOffer::$builds['data']);
+    }
+
+    /**
+     * A compiled schema holds the locales it was built with (the columns of translatable
+     * nodes), and a worker keeps the registry from one request to the next: the locales
+     * are part of the key.
+     */
+    public function test_other_locales_build_their_own_schema()
+    {
+        config(['json-data.locales' => ['fr', 'en']]);
+        $schema = JsonData::schema(new CachedOffer(['handle' => 'a-1']), 'data');
+
+        config(['json-data.locales' => ['de']]);
+        $this->assertNotSame($schema, JsonData::schema(new CachedOffer(['handle' => 'a-2']), 'data'));
+
+        config(['json-data.locales' => ['fr', 'en']]);
+        $this->assertSame($schema, JsonData::schema(new CachedOffer(['handle' => 'a-3']), 'data'));
+        $this->assertSame(2, CachedOffer::$builds['data']);
+    }
+
+    public function test_the_shared_schemas_are_bounded()
+    {
+        Offer::$schema = fn () => Json::object(['title' => Json::string()]);
+        $first = JsonData::schema(new CachedOffer(['handle' => 'k0-1']), 'data');
+        for ($key = 1; $key <= Schemas::SHARED; $key++) {
+            JsonData::schema(new CachedOffer(['handle' => "k{$key}-1"]), 'data');
+        }
+
+        $this->assertCount(Schemas::SHARED, JsonData::registry()->schemas);
+        // The first one was dropped, the last ones are still shared
+        $this->assertNotSame($first, JsonData::schema(new CachedOffer(['handle' => 'k0-2']), 'data'));
+        $last = JsonData::schema(new CachedOffer(['handle' => 'k'.Schemas::SHARED.'-1']), 'data');
+        $this->assertSame($last, JsonData::schema(new CachedOffer(['handle' => 'k'.Schemas::SHARED.'-2']), 'data'));
     }
 }

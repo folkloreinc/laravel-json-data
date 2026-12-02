@@ -73,7 +73,7 @@ final class JsonDataRegistry
 
     /**
      * The schemas shared by the models that give a key (`CachesJsonDataSchema`), by class,
-     * attribute and key.
+     * attribute, key and locales, in the order they were built (`Schemas::SHARED` at most).
      *
      * @var array<string, ObjectType|null>
      */

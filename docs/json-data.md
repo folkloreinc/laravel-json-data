@@ -107,6 +107,8 @@ class Offer extends Model implements HasJsonDataSchema
   ```
 
   A key that leaves out something the schema depends on gives a model the schema of another: when in doubt, return `null`.
+
+  The shared schemas are kept by the application's registry, which a worker (Octane) keeps from one request to the next. The locales of translatable nodes ([Locales](#locales)) are part of the key, so a request with other locales builds its own; anything else the schema reads from the request, such as the user or the tenant, belongs in the key. The registry keeps 256 shared schemas at most and drops the oldest past that, so a key with many values rebuilds schemas instead of growing the worker's memory: a key should have a few values, such as a type.
 - For an attribute whose schema is `null`, or a model without `HasJsonDataSchema`, the cast asks the declarations hook ([Hooks](#hooks)).
 - `JsonData::schema($model, 'data')` returns the schema of an attribute.
 
