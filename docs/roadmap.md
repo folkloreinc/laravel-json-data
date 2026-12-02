@@ -57,7 +57,7 @@ What sites on `laravel-folklore` 1.1 need to move their JSON data and declaratio
 
 ## References with properties
 
-- [ ] `properties()` on a reference node: values a reference keeps beside it, such as the edits of an image for this use, stored as `{ "id": "{key}://{identifier}", …properties }`, for laravel-folklore's block images ([#45](https://github.com/folkloreinc/laravel-json-data/issues/45))
+- [x] `properties()` on a reference node: values a reference keeps beside it, such as the edits of an image for this use, stored as `{ "id": "{key}://{identifier}", …properties }`, for laravel-folklore's block images ([#45](https://github.com/folkloreinc/laravel-json-data/issues/45)) (1.0.0-alpha.10)
 
 ## Beta and release candidate
 

@@ -1,6 +1,6 @@
 # 0023: Validating a JSON attribute when its model is saved
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-01
 - Issue: [#16](https://github.com/folkloreinc/laravel-json-data/issues/16)
 

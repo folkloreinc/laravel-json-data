@@ -8,7 +8,7 @@ A model declares its JSON columns with `jsonDataSchema()` ([Schema](#schema), [l
 
 - Data stored by laravel-folklore 1.x keeps working: `relation://id` references, and, through laravel-folklore's adapter, `getJsonDataRelations()`, the column extraction, and entities that read resolved models in `data` (`to_entity(data_get($this->data, 'image.fr'))`).
 - A reference can be read without the model that holds it: by a recursive path, by the reference listing, by a JavaScript reader. Renaming a relation no longer breaks stored data.
-- The references of a whole collection of models resolve in one query per key, and a decoded value is not decoded and resolved again on every access.
+- The references of a whole collection of models resolve in one query per key and JSON attribute, and a decoded value is not decoded and resolved again on every access.
 - What a reference points to decides how a value is prepared and resolved. The kind of Eloquent relation decides how it is synced.
 - Upgraded sites declare nothing new. New projects can be strict.
 
@@ -136,7 +136,7 @@ Every node has `required()`, `nullable()`, `default()` and `input()`. A scalar n
 - `extract('name_sort')` copies the value into a column of the model when it is written, to sort or search on it, as the `columns` of a declaration. A translatable node is copied into one column per locale, named with a `{locale}` placeholder (`name_{locale}`). Not under a list, a map or a union.
 - `default()` is written by `JsonData::fill()` when neither the input nor the stored value has the path ([Filling](#filling)).
 - `Json` is macroable: laravel-folklore's medias module adds `Json::media()`, a `Json::reference()` with the key it writes, synced to `medias`. This package doesn't know media.
-- Property names are not empty and have no `.` or `*`.
+- Property names are not empty and have no `.` or `*`, which a [path](#paths) can't address. Any other character, such as `[`, `]`, `=` or `|`, is a plain character of the path.
 
 ### Unions
 
@@ -345,7 +345,7 @@ $offer->save();
 | `string()`, `integer()`, `number()`, `boolean()` | `type`, with `minLength`/`maxLength`, `minimum`/`maximum` and `pattern`. A PHP pattern loses its delimiters, and its modifiers go in `x-pattern-modifiers`, which JSON Schema has no keyword for |
 | `date()`, `datetime()` | `string` with the format `date` or `date-time` |
 | `enum()` | `enum` with the values stored |
-| `reference()`, `relation()` | a `string` matching `^{key}://.+$`, with `x-reference: {key, relation}` |
+| `reference()`, `relation()` | a `string` matching `^{key}://.+$`, or `^(?:{key}\|{other})://.+$` when other keys are mapped to the same model, which the cast and the rules keep; any key for a `relation()` without one. With `x-reference: {key, relation}` |
 | translatable | an object keyed by the locales of the [`LocaleResolver`](#locales), or by those given to `toJsonSchema()`, with `x-translatable: true` |
 | `object()` | `properties`, `required` for its `required()` properties, `additionalProperties` as `additional()` |
 | `list()`, `map()` | `array` with `items`, `object` with `additionalProperties`, and their bounds |
@@ -588,7 +588,7 @@ The models that the references resolve to have their own JSON data, which the lo
 JsonData::load($pages, depth: 3);  // the pages' blocks, the blocks' blocks, and their media
 ```
 
-- Each level loads the models that the previous one resolved to, every JSON attribute of theirs (the attributes given apply to the first level only), with one query per key for the whole level, and the relations of unmapped keys eager-loaded on it.
+- Each level loads the models that the previous one resolved to, every JSON attribute of theirs (the attributes given apply to the first level only), with one query per model class, JSON attribute and key for the whole level, and the relations of unmapped keys eager-loaded on it.
 - A model already loaded by an earlier level isn't loaded again, so a reference back to a parent doesn't loop. A model reached through two paths is two instances, both loaded.
 - `depth: 1`, the default, loads the given models only. 1.x sites eager-loaded those levels through their pivots (`with('blocks.blocks.medias')`); the depth replaces that.
 
@@ -597,7 +597,7 @@ JsonData::load($pages, depth: 3);  // the pages' blocks, the blocks' blocks, and
 A handler is attached to a **key**, not to a relation name: preparing and resolving a value depend on what it points to, while syncing depends on the kind of relation, which the cast handles.
 
 ```php
-namespace Folklore\Contracts\Eloquent;
+namespace Folklore\JsonData\Contracts;
 
 interface ReferenceHandler
 {
