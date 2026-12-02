@@ -47,7 +47,7 @@ Every option the cast reads from a declaration is documented, and any other is i
 
 ### Added in this round, public
 
-`PathPattern` (#58), `Contracts\CachesJsonDataSchema` (#63) and `Contracts\PreparesManyReferences` with `ReferenceContext::withPath()` (#65) are public API; `JsonDataRegistry` (#56) and `Support\Paths` are `@internal`.
+`PathPattern` (#58), `Contracts\CachesJsonDataSchema` (#63) and `Contracts\LooksUpReferencesTogether` with `ReferenceContext::withPath()` (#65) are public API; `JsonDataRegistry` (#56) and `Support\Paths` are `@internal`.
 
 ## Options not kept
 
