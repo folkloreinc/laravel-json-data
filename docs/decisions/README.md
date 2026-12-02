@@ -14,3 +14,4 @@ Decisions 0005 to 0007, 0013 and 0016 were taken in `folklore/laravel-folklore` 
 | [0022](0022-command-names.md) | Console commands are named under `json-data:` | Accepted |
 | [0023](0023-validating-on-save.md) | Validating a JSON attribute when its model is saved | Accepted |
 | [0024](0024-union-conditions-beside-paths.md) | A union's conditions are data beside its reference paths | Accepted |
+| [0025](0025-jsondatacast-public-surface.md) | The supported surface of `JsonDataCast` at 1.0 | Accepted |
