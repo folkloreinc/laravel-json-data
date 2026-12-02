@@ -282,7 +282,8 @@ class JsonDataUnionTest extends JsonDataTestCase
         JsonData::fill($offer, ['size[w=h]' => $media, 'blocks' => [['type' => 'image', 'media|alt' => $media]]]);
         $offer->save();
 
-        $this->assertSame([
+        // MySQL and PostgreSQL store the keys in their own order
+        $this->assertEquals([
             'size[w=h]' => 'medias://'.$media->id,
             'blocks' => [['type' => 'image', 'media|alt' => 'medias://'.$media->id]],
         ], $this->rawData($offer));
