@@ -3,6 +3,7 @@
 namespace Folklore\JsonData;
 
 use Closure;
+use Folklore\JsonData\Schema\ObjectType;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 
@@ -69,4 +70,12 @@ final class JsonDataRegistry
      * @var array<class-string<Model>, true>
      */
     public array $uncast = [];
+
+    /**
+     * The schemas shared by the models that give a key (`CachesJsonDataSchema`), by class,
+     * attribute and key.
+     *
+     * @var array<string, ObjectType|null>
+     */
+    public array $schemas = [];
 }
