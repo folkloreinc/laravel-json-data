@@ -192,11 +192,28 @@ final class JsonData
      * path and not saved yet reads as the reference stored before at its path, or null,
      * until the model is saved (docs/json-data.md, "Reading").
      *
+     * With `withPending`, those values are put back at their paths, as they were assigned:
+     * what `JsonData::fill()` merges its input into.
+     *
      * @return array<array-key, mixed>|null
      */
-    public static function stored(Model $model, string $attribute): ?array
+    public static function stored(Model $model, string $attribute, bool $withPending = false): ?array
     {
-        return JsonDataCast::stored($model, $attribute);
+        return $withPending
+            ? JsonDataCast::storedWithPending($model, $attribute)
+            : JsonDataCast::stored($model, $attribute);
+    }
+
+    /**
+     * The value of a JSON attribute to merge an update into: the resolved value, with the
+     * stored references that don't resolve put back (a lazy relation that isn't loaded, a
+     * related model that is gone), so that writing the value back doesn't replace them
+     * with null (docs/json-data.md, "Partial updates"). An attribute that isn't cast with
+     * `JsonDataCast`, or whose value isn't an array, is returned as it is.
+     */
+    public static function withUnresolvedReferences(Model $model, string $attribute): mixed
+    {
+        return JsonDataCast::getValueWithUnresolvedReferences($model, $attribute);
     }
 
     /**

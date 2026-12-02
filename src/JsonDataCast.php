@@ -33,6 +33,12 @@ use WeakMap;
  * References to models in JSON columns (docs/json-data.md). The part before `://` is a
  * key of the registry (`JsonData::map()`), or, when it isn't mapped, the name of the
  * relation it is declared with, as in 1.x.
+ *
+ * Its supported surface is `get()` and `set()`, which Eloquent calls, `syncRelations()`,
+ * and the 1.x members kept until 2.0 (`MEDIAS_HANDLE`, `getPathFromItem()`,
+ * `getRelationAndIdFromPath()`). Every other member is `@internal`, the protected ones
+ * included: their signatures change between releases. `JsonData` is the public entry of
+ * the rest (docs/decisions/0025).
  */
 class JsonDataCast implements CastsAttributes
 {
@@ -182,6 +188,8 @@ class JsonDataCast implements CastsAttributes
      * @param  array<array-key, mixed>  $value
      * @param  array<array-key, mixed>  $properties  The names of the reference's properties.
      * @return array<string, mixed>|null
+     *
+     * @internal
      */
     protected static function referenceObject(array $value, array $properties): ?array
     {
@@ -316,6 +324,8 @@ class JsonDataCast implements CastsAttributes
      * object without a known discriminator, and `json_encode()` would store its attributes.
      *
      * @throws InvalidJsonData
+     *
+     * @internal
      */
     protected static function refuseUnpreparedModels(mixed $value, string $prefix = ''): void
     {
@@ -336,6 +346,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<array-key, mixed>  $attributes
      * @return array<string, mixed>
+     *
+     * @internal
      */
     protected static function extractedColumns(Model $model, string $key, mixed $value, array $attributes): array
     {
@@ -353,6 +365,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<array-key, mixed>  $attributes
      * @return list<array<string, mixed>>
+     *
+     * @internal
      */
     protected static function relations(Model $model, string $key, mixed $value, array $attributes): array
     {
@@ -391,6 +405,8 @@ class JsonDataCast implements CastsAttributes
      * @return list<PathPattern>
      *
      * @throws InvalidJsonData When its conditions can't apply to its paths.
+     *
+     * @internal
      */
     protected static function paths(array $relation): array
     {
@@ -408,6 +424,8 @@ class JsonDataCast implements CastsAttributes
      * handler of each value's key prepares it and checks that the model may refer to it.
      * The handler of a key that looks up its values together (`LooksUpReferencesTogether`)
      * finds them with one query; each value is still prepared and allowed in turn.
+     *
+     * @internal
      */
     public static function preparePending(Model $model): void
     {
@@ -461,6 +479,8 @@ class JsonDataCast implements CastsAttributes
      * @param  iterable<mixed>  $models
      * @param  list<string>|null  $attributes  The JSON attributes of the given models, or every one.
      * @param  int  $depth  How many levels of resolved models to load: 1, the given models only.
+     *
+     * @internal
      */
     public static function load(iterable $models, ?array $attributes = null, int $depth = 1): void
     {
@@ -497,6 +517,8 @@ class JsonDataCast implements CastsAttributes
      * @param  list<Model>  $models
      * @param  list<string>|null  $attributes
      * @return list<Model>
+     *
+     * @internal
      */
     protected static function resolvedModels(array $models, ?array $attributes): array
     {
@@ -524,6 +546,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  list<Model>  $models
      * @param  list<string>|null  $attributes
+     *
+     * @internal
      */
     protected static function loadLevel(array $models, ?array $attributes): void
     {
@@ -598,6 +622,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  list<string>|null  $attributes  The JSON attributes, or every one.
      * @return Collection<int, JsonReferenceEntry>
+     *
+     * @internal
      */
     public static function references(Model $model, ?array $attributes = null): Collection
     {
@@ -616,6 +642,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  list<string>|null  $only
      * @return list<string>
+     *
+     * @internal
      */
     protected static function castAttributes(Model $model, ?array $only = null): array
     {
@@ -664,6 +692,8 @@ class JsonDataCast implements CastsAttributes
      * after the relation when it isn't mapped.
      *
      * @return list<array{JsonReferenceEntry, array<string, mixed>}>
+     *
+     * @internal
      */
     protected static function storedReferences(Model $model, string $attribute): array
     {
@@ -705,6 +735,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * Memoizes a resolved model of a model's attribute, for its raw value.
+     *
+     * @internal
      */
     protected static function seedResolved(Model $model, string $attribute, mixed $raw, string $memoKey, ?Model $resolved): void
     {
@@ -727,9 +759,9 @@ class JsonDataCast implements CastsAttributes
      * plan by relation, or null for a value that isn't a model.
      *
      * @param  list<string>|null  $only  The JSON attributes whose relations are synced, or every one.
-     * @return array<string, array{relation: array<string, mixed>, ids: list<mixed>, current?: list<int|string>|null, attach?: list<int|string>, detach?: list<int|string>, delete?: list<int|string>, changed?: bool|null, unresolved?: list<JsonReferenceEntry>}>|null
+     * @return array<string, SyncPlan>|null
      */
-    public static function syncRelations($model, ?array $only = null, bool $pretend = false)
+    public static function syncRelations($model, ?array $only = null, bool $pretend = false): ?array
     {
         // Only models have casts and relations to sync
         if (! ($model instanceof Model)) {
@@ -785,15 +817,13 @@ class JsonDataCast implements CastsAttributes
         }
 
         if ($pretend) {
+            $plans = [];
             foreach ($relationsMap as $relationName => $item) {
-                $relationsMap[$relationName] = array_merge(
-                    $item,
-                    self::syncDiff($model, $relationName, $item['relation'], $item['ids']),
-                    ['unresolved' => $unresolved[$relationName] ?? []],
-                );
+                $diff = self::syncDiff($model, $relationName, $item['relation'], $item['ids']);
+                $plans[$relationName] = self::syncPlan($relationName, $item, $diff, $unresolved[$relationName] ?? []);
             }
 
-            return $relationsMap;
+            return $plans;
         }
 
         foreach ($relationsMap as $relationName => $item) {
@@ -847,7 +877,34 @@ class JsonDataCast implements CastsAttributes
         }
         unset(self::resolvedStore()[$model]);
 
-        return $relationsMap;
+        $plans = [];
+        foreach ($relationsMap as $relationName => $item) {
+            $plans[$relationName] = self::syncPlan($relationName, $item);
+        }
+
+        return $plans;
+    }
+
+    /**
+     * The plan of a relation, from what syncRelations() gathered and, when it is planned,
+     * what syncDiff() read.
+     *
+     * @param  array{relation: array<string, mixed>, ids: list<mixed>}  $item
+     * @param  array{current: list<int|string>|null, attach: list<int|string>, detach: list<int|string>, delete: list<int|string>, changed: bool|null}|null  $diff
+     * @param  list<JsonReferenceEntry>  $unresolved
+     */
+    private static function syncPlan(string $relationName, array $item, ?array $diff = null, array $unresolved = []): SyncPlan
+    {
+        return new SyncPlan(
+            relation: $relationName,
+            ids: array_values(array_filter($item['ids'], fn (mixed $id) => is_int($id) || is_string($id))),
+            sync: ! isset($item['relation']['sync']) || ! is_callable($item['relation']['sync']),
+            changed: $diff['changed'] ?? null,
+            attach: $diff['attach'] ?? [],
+            detach: $diff['detach'] ?? [],
+            delete: $diff['delete'] ?? [],
+            unresolved: $unresolved,
+        );
     }
 
     /**
@@ -860,6 +917,8 @@ class JsonDataCast implements CastsAttributes
      * @param  array<string, mixed>  $relation
      * @param  list<mixed>  $ids
      * @return array{current: list<int|string>|null, attach: list<int|string>, detach: list<int|string>, delete: list<int|string>, changed: bool|null}
+     *
+     * @internal
      */
     protected static function syncDiff(Model $model, string $relationName, array $relation, array $ids): array
     {
@@ -920,6 +979,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  iterable<mixed>  $values
      * @return list<int|string>
+     *
+     * @internal
      */
     protected static function keyValues(iterable $values): array
     {
@@ -942,6 +1003,8 @@ class JsonDataCast implements CastsAttributes
      * The attributes are those recorded when the model was being saved, so that another
      * listener that saves the model again in between doesn't hide them (#22); without a
      * record, as when it is called by hand, those that are dirty.
+     *
+     * @internal
      */
     public static function syncSaved(Model $model): void
     {
@@ -957,6 +1020,8 @@ class JsonDataCast implements CastsAttributes
      * Records, while a model is being saved, the JSON attributes that the save changes,
      * for its `saved` listener. A save in a listener of another save adds its own: the
      * first `saved` listener to run syncs them all.
+     *
+     * @internal
      */
     protected static function recordChanges(Model $model): void
     {
@@ -966,6 +1031,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * @return list<string>
+     *
+     * @internal
      */
     protected static function dirtyCastAttributes(Model $model): array
     {
@@ -986,6 +1053,8 @@ class JsonDataCast implements CastsAttributes
      * @param  array<int, string|PathPattern>  $paths
      * @param  array<array-key, mixed>  $data
      * @return list<mixed>
+     *
+     * @internal
      */
     protected static function relatedKeys(Model $model, string $relationName, array $paths, array $data): array
     {
@@ -1000,6 +1069,8 @@ class JsonDataCast implements CastsAttributes
      * @param  array<array-key, mixed>  $data
      * @param  list<int|string>|null  $dataPaths  The paths of the data (`Paths::all()`), when already known.
      * @return array{keys: list<mixed>, unresolved: list<JsonReferenceEntry>}
+     *
+     * @internal
      */
     protected static function referencedKeys(Model $model, string $relationName, array $paths, array $data, ?string $attribute = null, ?array $dataPaths = null): array
     {
@@ -1065,6 +1136,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  Relation<Model, Model, mixed>  $relation
      * @param  list<mixed>  $ids
+     *
+     * @internal
      */
     protected static function syncedByHook(Model $model, string $relationName, Relation $relation, array $ids): bool
     {
@@ -1080,6 +1153,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Save the foreign key that associate() only sets on the model: the sync
      * runs after the model is saved, and a refresh would discard it.
+     *
+     * @internal
      */
     protected static function saveForeignKey(Model $model, BelongsTo $relation): void
     {
@@ -1097,6 +1172,7 @@ class JsonDataCast implements CastsAttributes
         $model->unsetRelation($relation->getRelationName());
     }
 
+    /** @internal */
     public static function normalizeJsonDataRelations(array|Collection $relations): Collection
     {
         $relations = collect($relations)
@@ -1143,6 +1219,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  mixed  $item
      * @param  string  $pathPrefix
+     *
+     * @deprecated A 1.x helper, removed in 2.0: use `JsonData::reference()`.
      */
     public static function getPathFromItem($item, $pathPrefix): ?string
     {
@@ -1165,6 +1243,8 @@ class JsonDataCast implements CastsAttributes
      * set() wrote there (JsonData::stored()).
      *
      * @return array<array-key, mixed>|null
+     *
+     * @internal
      */
     public static function stored(Model $model, string $attribute): ?array
     {
@@ -1182,7 +1262,10 @@ class JsonDataCast implements CastsAttributes
      * The value of a JSON attribute to merge an update into: the resolved
      * value, with the stored references that don't resolve put back (a lazy
      * relation that isn't loaded, a related model that is gone), so that
-     * writing the value back doesn't replace them with null.
+     * writing the value back doesn't replace them with null
+     * (`JsonData::withUnresolvedReferences()`).
+     *
+     * @internal
      */
     public static function getValueWithUnresolvedReferences(Model $model, string $key): mixed
     {
@@ -1216,6 +1299,14 @@ class JsonDataCast implements CastsAttributes
         return $value;
     }
 
+    /**
+     * The key and the identifier of a 1.x reference (`{key}://{identifier}`), or null.
+     *
+     * @param  mixed  $path
+     * @return array{string, string}|null
+     *
+     * @deprecated A 1.x helper, removed in 2.0: use `JsonData::parse()`.
+     */
     public static function getRelationAndIdFromPath($path): ?array
     {
         if (empty($path)) {
@@ -1235,6 +1326,8 @@ class JsonDataCast implements CastsAttributes
      * @param  list<array<string, mixed>>  $relations
      * @param  list<int|string>|null  $paths  The paths of the value (Paths::all()), when already known
      * @return array<string, Model|null> By key, handler and identifier (memoKey())
+     *
+     * @internal
      */
     protected static function resolveMappedReferences(Model $model, string $key, mixed $raw, mixed $value, array $relations, ?array $paths = null): array
     {
@@ -1303,6 +1396,8 @@ class JsonDataCast implements CastsAttributes
      * 1.x: only the rows attached to the owner resolve (docs/decisions/0016).
      *
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function resolveThroughRelation(Model $model, string $relationName, array $relation, string $id): mixed
     {
@@ -1327,6 +1422,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<array-key, array{value: mixed, relation: array<string, mixed>, relationName: string}>  $values  By path.
      * @return array<array-key, string|null> By path, in the order of the values.
+     *
+     * @internal
      */
     protected static function prepareValues(Model $model, string $key, array $values, bool $refusable): array
     {
@@ -1394,6 +1491,8 @@ class JsonDataCast implements CastsAttributes
      * else the relation's name.
      *
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function prepareReference(Model $model, string $key, string $path, mixed $value, array $relation, string $relationName, bool $refusable = false): ?string
     {
@@ -1407,6 +1506,8 @@ class JsonDataCast implements CastsAttributes
      * @param  string  $declared  The relation of the path, or its key when it has no relation.
      * @param  bool  $refusable  Whether a value that can't be prepared is returned null, for
      *                           the caller to refuse, rather than handled by `unpreparable()`.
+     *
+     * @internal
      */
     protected static function referenceTo(Model $model, ReferenceHandler $handler, ?Model $prepared, ReferenceContext $context, string $declared, bool $refusable): ?string
     {
@@ -1432,6 +1533,8 @@ class JsonDataCast implements CastsAttributes
      * pivot rows, and those of a BelongsTo the parent.
      *
      * @return HasOneOrMany<Model, Model, mixed>
+     *
+     * @internal
      */
     protected static function owningRelation(Model $model, string $relationName, mixed $relation): HasOneOrMany
     {
@@ -1461,6 +1564,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<string, mixed>  $relation
      * @return array{string, JsonReference|null}
+     *
+     * @internal
      */
     protected static function writeTarget(Model $model, array $relation, string $relationName): array
     {
@@ -1489,6 +1594,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * @param  string  $declared  The relation of the path, or its key when it has no relation.
+     *
+     * @internal
      */
     protected static function unpreparable(Model $model, string $declared): ?string
     {
@@ -1516,6 +1623,8 @@ class JsonDataCast implements CastsAttributes
      * The handler of a path's `using` option, or of its key, or the default one.
      *
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function handler(JsonReference $target, array $relation): ReferenceHandler
     {
@@ -1535,6 +1644,8 @@ class JsonDataCast implements CastsAttributes
      * without a map, the relation's own name.
      *
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function isAcceptedReference(Model $model, mixed $item, array $relation, mixed $relationName): bool
     {
@@ -1559,6 +1670,8 @@ class JsonDataCast implements CastsAttributes
      * the relation and the model, through which laravel-folklore passes its 1.x macros.
      *
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function callback(Model $model, array $relation, string $relationName, string $name): ?callable
     {
@@ -1573,6 +1686,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Whether a value is a model, or a value that `JsonData::unwrapUsing()` turns into a
      * model or an identifier (an entity).
+     *
+     * @internal
      */
     protected static function isModelOrUnwrappable(mixed $item): bool
     {
@@ -1581,6 +1696,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * Whether a path pattern is recursive (`body.**`): only mapped keys are references there.
+     *
+     * @internal
      */
     protected static function isRecursive(string|PathPattern $pattern): bool
     {
@@ -1589,6 +1706,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function relationName(Model $model, array $relation, mixed $item, mixed $path): string
     {
@@ -1604,6 +1723,8 @@ class JsonDataCast implements CastsAttributes
      * The class of a relation's related model, or null when the model has no such relation.
      *
      * @return class-string<Model>|null
+     *
+     * @internal
      */
     protected static function relatedClass(Model $model, string $relationName): ?string
     {
@@ -1622,6 +1743,8 @@ class JsonDataCast implements CastsAttributes
      *
      * @param  array<string, mixed>  $relation
      * @return class-string<Model>|null
+     *
+     * @internal
      */
     protected static function acceptedClass(Model $model, array $relation, string $relationName): ?string
     {
@@ -1635,6 +1758,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function memoKey(string $key, array $relation, string $identifier): string
     {
@@ -1646,6 +1771,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Whether values are prepared when the model is saved: the model's class has an event
      * dispatcher, where listen() registers its `saving` listener.
+     *
+     * @internal
      */
     protected static function defersPreparing(Model $model): bool
     {
@@ -1656,6 +1783,8 @@ class JsonDataCast implements CastsAttributes
      * Registers, once per model class and event dispatcher, the `saving` listener that
      * prepares pending values and the `saved` one that syncs relations. False without a
      * dispatcher.
+     *
+     * @internal
      */
     protected static function listen(Model $model): bool
     {
@@ -1708,6 +1837,8 @@ class JsonDataCast implements CastsAttributes
      * What the cast's `saving` listener does: validates the attributes whose schema
      * `validatesOnSave()`, prepares the pending values, and records the JSON attributes
      * that the save changes, for its `saved` listener.
+     *
+     * @internal
      */
     protected static function saving(Model $model): void
     {
@@ -1724,6 +1855,8 @@ class JsonDataCast implements CastsAttributes
      * updated.
      *
      * @throws ValidationException
+     *
+     * @internal
      */
     protected static function validateOnSave(Model $model): void
     {
@@ -1750,6 +1883,8 @@ class JsonDataCast implements CastsAttributes
     /**
      * Whether the cast's listeners are registered for the model's class on its event
      * dispatcher.
+     *
+     * @internal
      */
     protected static function isListening(Model $model): bool
     {
@@ -1760,6 +1895,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * @param  array<string, mixed>  $relation
+     *
+     * @internal
      */
     protected static function addPending(Model $model, string $key, string $path, mixed $value, array $relation, string $relationName): void
     {
@@ -1768,6 +1905,7 @@ class JsonDataCast implements CastsAttributes
         self::pendingStore()[$model] = $pending;
     }
 
+    /** @internal */
     protected static function forgetPending(Model $model, string $key): void
     {
         $pending = self::pendingStore()[$model] ?? [];
@@ -1781,6 +1919,8 @@ class JsonDataCast implements CastsAttributes
 
     /**
      * Puts the pending values back where they were assigned, until the model is saved.
+     *
+     * @internal
      */
     protected static function withPendingValues(Model $model, string $key, mixed $value): mixed
     {

@@ -2,6 +2,7 @@
 
 namespace Folklore\JsonData\Tests\Feature;
 
+use Folklore\JsonData\JsonData;
 use Folklore\JsonData\JsonDataCast;
 use Folklore\JsonData\Tests\Feature\Fixtures\Contest;
 use Folklore\JsonData\Tests\Feature\Fixtures\Game;
@@ -32,7 +33,7 @@ class JsonDataCastBugsTest extends JsonDataTestCase
     /**
      * Fixed: the repository merged the update into the resolved data, where a
      * lazy relation that isn't loaded reads as null, and wrote it back. It now merges
-     * into getValueWithUnresolvedReferences().
+     * into JsonData::withUnresolvedReferences().
      */
     public function test_a_partial_update_keeps_the_references_that_dont_resolve()
     {
@@ -43,7 +44,7 @@ class JsonDataCastBugsTest extends JsonDataTestCase
         $this->assertSame('prizes://'.$prize->id, $this->rawData($game)['prizes'][0]['prize']);
 
         $game = Game::findOrFail($game->id);
-        $game->data = array_merge(JsonDataCast::getValueWithUnresolvedReferences($game, 'data'), ['title' => ['fr' => 'Le quiz']]);
+        $game->data = array_merge(JsonData::withUnresolvedReferences($game, 'data'), ['title' => ['fr' => 'Le quiz']]);
         $game->save();
 
         $this->assertEquals(
@@ -51,6 +52,13 @@ class JsonDataCastBugsTest extends JsonDataTestCase
             $this->rawData($game)['prizes'],
         );
         $this->assertTrue(Game::with('prizes')->find($game->id)->data['prizes'][0]['prize']->is($prize));
+    }
+
+    public function test_an_attribute_that_isnt_cast_with_unresolved_references_is_its_value()
+    {
+        $game = new Game(['handle' => 'quiz']);
+
+        $this->assertSame('quiz', JsonData::withUnresolvedReferences($game, 'handle'));
     }
 
     public function test_a_partial_update_still_clears_a_reference_it_sets_to_null()
@@ -61,7 +69,7 @@ class JsonDataCastBugsTest extends JsonDataTestCase
         $game->save();
 
         $game = Game::findOrFail($game->id);
-        $game->data = array_merge(JsonDataCast::getValueWithUnresolvedReferences($game, 'data'), ['prizes' => [['prize' => null, 'quantity' => 2]]]);
+        $game->data = array_merge(JsonData::withUnresolvedReferences($game, 'data'), ['prizes' => [['prize' => null, 'quantity' => 2]]]);
         $game->save();
 
         $this->assertEquals(

@@ -4,6 +4,7 @@ namespace Folklore\JsonData\Console;
 
 use Folklore\JsonData\Console\Concerns\FindsJsonDataModels;
 use Folklore\JsonData\JsonDataCast;
+use Folklore\JsonData\SyncPlan;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -92,22 +93,22 @@ class JsonReferencesSyncCommand extends Command
                 $read++;
                 $rowChanged = false;
                 $rowNotCompared = false;
-                foreach (JsonDataCast::syncRelations($model, null, true) ?? [] as $relationName => $item) {
-                    foreach ($item['unresolved'] ?? [] as $entry) {
+                foreach (JsonDataCast::syncRelations($model, null, true) ?? [] as $relationName => $plan) {
+                    foreach ($plan->unresolved as $entry) {
                         $unresolved++;
                         $this->line($this->describe($model)." {$entry->attribute}.{$entry->path}: {$entry} doesn't resolve", null, 'v');
                     }
                     // Null when a callback syncs the relation without saying what it has synced
-                    $relationChanged = array_key_exists('changed', $item) ? $item['changed'] : false;
+                    $relationChanged = $plan->changed;
                     if (is_null($relationChanged)) {
                         $rowNotCompared = true;
                         $this->line($this->describe($model)." {$relationName}: synced by a callback that can't say what it has synced", null, 'v');
                     } elseif ($relationChanged) {
                         $rowChanged = true;
-                        $attached += count($item['attach'] ?? []);
-                        $detached += count($item['detach'] ?? []);
-                        $deleted += count($item['delete'] ?? []);
-                        $this->line($this->describe($model)." {$relationName}: ".$this->describeChanges($item), null, 'v');
+                        $attached += count($plan->attach);
+                        $detached += count($plan->detach);
+                        $deleted += count($plan->delete);
+                        $this->line($this->describe($model)." {$relationName}: ".$this->describeChanges($plan), null, 'v');
                     }
                 }
                 $changed += $rowChanged ? 1 : 0;
@@ -128,14 +129,10 @@ class JsonReferencesSyncCommand extends Command
         return $model::class.' #'.(is_scalar($key) ? (string) $key : '?');
     }
 
-    /**
-     * @param  array{attach?: list<int|string>, detach?: list<int|string>, delete?: list<int|string>}  $item
-     */
-    protected function describeChanges(array $item): string
+    protected function describeChanges(SyncPlan $plan): string
     {
         $changes = [];
-        foreach (['attach', 'detach', 'delete'] as $change) {
-            $keys = $item[$change] ?? [];
+        foreach (['attach' => $plan->attach, 'detach' => $plan->detach, 'delete' => $plan->delete] as $change => $keys) {
             if (count($keys) > 0) {
                 $changes[] = $change.' '.implode(', ', $keys);
             }

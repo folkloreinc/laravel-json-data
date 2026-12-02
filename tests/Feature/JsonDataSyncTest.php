@@ -4,6 +4,7 @@ namespace Folklore\JsonData\Tests\Feature;
 
 use Folklore\JsonData\JsonData;
 use Folklore\JsonData\JsonDataCast;
+use Folklore\JsonData\SyncPlan;
 use Folklore\JsonData\Tests\Feature\Fixtures\Block;
 use Folklore\JsonData\Tests\Feature\Fixtures\BrandGame;
 use Folklore\JsonData\Tests\Feature\Fixtures\Game;
@@ -224,22 +225,49 @@ class JsonDataSyncTest extends JsonDataTestCase
 
         $this->assertSame(0, $writes);
         $this->assertTrue($game->relationLoaded('blocks'));
-        $this->assertTrue($plan['medias']['changed']);
-        $this->assertEquals([$media->id], $plan['medias']['attach']);
-        $this->assertSame([], $plan['medias']['detach']);
-        $this->assertTrue($plan['blocks']['changed']);
-        $this->assertSame([], $plan['blocks']['attach']);
-        $this->assertEquals([$removed->id], $plan['blocks']['detach']);
-        $this->assertEqualsCanonicalizing([$kept->id, $removed->id], $plan['blocks']['current']);
-        $this->assertFalse($plan['prizes']['changed']);
-        $this->assertSame([], $plan['blocks']['unresolved']);
+        $this->assertTrue($plan['medias']->changed);
+        $this->assertEquals([$media->id], $plan['medias']->attach);
+        $this->assertSame([], $plan['medias']->detach);
+        $this->assertTrue($plan['blocks']->changed);
+        $this->assertSame([], $plan['blocks']->attach);
+        $this->assertEquals([$removed->id], $plan['blocks']->detach);
+        $this->assertFalse($plan['prizes']->changed);
+        $this->assertSame([], $plan['blocks']->unresolved);
         $this->assertSame([$kept->id, $removed->id], $game->blocks()->pluck('blocks.id')->sort()->values()->all());
 
         JsonDataCast::syncRelations($game);
         $after = JsonDataCast::syncRelations($game, null, true);
 
-        $this->assertFalse($after['medias']['changed']);
-        $this->assertFalse($after['blocks']['changed']);
+        $this->assertFalse($after['medias']->changed);
+        $this->assertFalse($after['blocks']->changed);
+    }
+
+    /**
+     * 0025: a sync returns a `SyncPlan` by relation, whose diff is only read when the sync
+     * is planned.
+     */
+    public function test_a_sync_returns_its_plan_by_relation()
+    {
+        $media = $this->makeMedia();
+        $game = new Game;
+        $game->data = ['image' => ['fr' => 'medias://'.$media->id]];
+        $game->saveQuietly();
+
+        $planned = JsonDataCast::syncRelations($game, null, true)['medias'] ?? null;
+        $this->assertInstanceOf(SyncPlan::class, $planned);
+        $this->assertSame('medias', $planned->relation);
+        $this->assertEquals([$media->id], $planned->ids);
+        $this->assertTrue($planned->sync);
+        $this->assertTrue($planned->changed);
+        $this->assertEquals([$media->id], $planned->attach);
+
+        $synced = JsonDataCast::syncRelations($game)['medias'] ?? null;
+        $this->assertInstanceOf(SyncPlan::class, $synced);
+        $this->assertEquals([$media->id], $synced->ids);
+        $this->assertNull($synced->changed);
+        $this->assertSame([], $synced->attach);
+        $this->assertSame([], $synced->unresolved);
+        $this->assertNull(JsonDataCast::syncRelations('not a model'));
     }
 
     public function test_pretend_plans_only_the_given_attributes()
@@ -252,7 +280,7 @@ class JsonDataSyncTest extends JsonDataTestCase
         $plan = JsonDataCast::syncRelations($game, ['images'], true);
 
         $this->assertSame(['prizes'], array_keys($plan));
-        $this->assertTrue($plan['prizes']['changed']);
+        $this->assertTrue($plan['prizes']->changed);
     }
 
     public function test_pretend_cant_compare_a_relation_with_a_sync_callable()
@@ -265,8 +293,8 @@ class JsonDataSyncTest extends JsonDataTestCase
 
         $plan = JsonDataCast::syncRelations($game, null, true);
 
-        $this->assertNull($plan['medias']['changed']);
-        $this->assertNull($plan['medias']['current']);
+        $this->assertNull($plan['medias']->changed);
+        $this->assertFalse($plan['medias']->sync);
     }
 
     /**
@@ -331,13 +359,13 @@ class JsonDataSyncTest extends JsonDataTestCase
 
         $this->assertEqualsCanonicalizing(
             [['prize://missing', 'data', 'prizes.0.prize', 'prizes'], ['prizes://999', 'data', 'prizes.1.prize', 'prizes']],
-            array_map(fn ($entry) => [(string) $entry, $entry->attribute, $entry->path, $entry->relation], $plan['prizes']['unresolved']),
+            array_map(fn ($entry) => [(string) $entry, $entry->attribute, $entry->path, $entry->relation], $plan['prizes']->unresolved),
         );
-        $this->assertSame(['medias://998'], array_map('strval', $plan['medias']['unresolved']));
+        $this->assertSame(['medias://998'], array_map('strval', $plan['medias']->unresolved));
         // A reference to a row that doesn't exist isn't synced
-        $this->assertSame([], $plan['prizes']['attach']);
-        $this->assertSame([], $plan['medias']['attach']);
-        $this->assertFalse($plan['medias']['changed']);
+        $this->assertSame([], $plan['prizes']->attach);
+        $this->assertSame([], $plan['medias']->attach);
+        $this->assertFalse($plan['medias']->changed);
     }
 
     public function test_a_save_doesnt_sync_the_references_to_rows_that_dont_exist()

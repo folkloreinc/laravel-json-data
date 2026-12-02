@@ -121,7 +121,7 @@ class JsonDataRelationNodeTest extends JsonDataTestCase
 
         $this->assertNull($offer->data['credits'][0]['block']);
         $plan = JsonDataCast::syncRelations($offer, pretend: true);
-        $this->assertSame([$block->id], $plan['blocks']['attach'] ?? null);
+        $this->assertSame([$block->id], $plan['blocks']?->attach ?? null);
 
         JsonDataCast::syncRelations($offer);
 
