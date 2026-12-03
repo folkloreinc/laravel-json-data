@@ -4,7 +4,7 @@ namespace Folklore\JsonData;
 
 /**
  * What syncing a relation of a model does, as `JsonDataCast::syncRelations()` gives it by
- * relation name (docs/json-data.md, "Syncing stored rows"). The keys to attach, detach and
+ * relation name (docs/json-data.md, "Planning a sync"). The keys to attach, detach and
  * delete, whether the sync changes the relation and the references that don't resolve are
  * read from the database when the sync is planned (`pretend`); otherwise they are empty,
  * and `changed` is null.
@@ -12,7 +12,8 @@ namespace Folklore\JsonData;
 final class SyncPlan
 {
     /**
-     * @param  list<int|string>  $ids
+     * @param  list<mixed>  $ids  As the sync gives them to the relation: ints or strings, or
+     *                            the values of a cast of the related model's key.
      * @param  list<int|string>  $attach
      * @param  list<int|string>  $detach
      * @param  list<int|string>  $delete

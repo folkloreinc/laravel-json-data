@@ -298,6 +298,46 @@ class JsonDataSyncTest extends JsonDataTestCase
     }
 
     /**
+     * `sync` is true by default: given as `true`, the relation is synced by its kind, and
+     * the plan compares it, instead of calling `true` as a callable.
+     */
+    public function test_a_relation_with_sync_true_is_synced_by_its_kind()
+    {
+        Game::$imageOptions = ['sync' => true];
+        $media = $this->makeMedia();
+        $game = new Game;
+        $game->data = ['image' => ['fr' => 'medias://'.$media->id]];
+        $game->saveQuietly();
+
+        $plan = JsonDataCast::syncRelations($game, null, true)['medias'] ?? null;
+        $this->assertNotNull($plan);
+        $this->assertTrue($plan->sync);
+        $this->assertTrue($plan->changed);
+        $this->assertEquals([$media->id], $plan->attach);
+
+        JsonDataCast::syncRelations($game);
+
+        $this->assertEquals([$media->id], $game->medias()->pluck('medias.id')->all());
+    }
+
+    /**
+     * A path with `sync => false` gives the relation none of its keys, with or without
+     * `pretend`. `medias` is also declared at questions.*.choices.*.image, without the
+     * option, which has none here.
+     */
+    public function test_a_path_with_sync_false_isnt_synced()
+    {
+        Game::$imageOptions = ['sync' => false];
+        $game = new Game;
+        $game->data = ['image' => ['fr' => 'medias://'.$this->makeMedia()->id]];
+        $game->saveQuietly();
+
+        $this->assertSame([], JsonDataCast::syncRelations($game, null, true)['medias']->ids ?? null);
+        $this->assertSame([], JsonDataCast::syncRelations($game)['medias']->ids ?? null);
+        $this->assertSame(0, $game->medias()->count());
+    }
+
+    /**
      * #18: the options of a relation declared at several paths were those of its last
      * declaration only.
      */
