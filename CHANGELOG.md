@@ -6,6 +6,8 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+## [1.0.0-alpha.12] - 2026-12-04
+
 ### Breaking changes
 
 - **A model at a path that declares no reference is refused.** Assigning a JSON attribute a value that holds a model, or a value that the unwrappers turn into one, at a path where no reference is declared now throws `InvalidJsonData` with its path, instead of storing the model's whole array in the column. Such values were saved silently before: a model in a union's object without a discriminator, or with one that isn't a variant (since #50), under an `any()` node, or at a key that the declarations don't match ([#60](https://github.com/folkloreinc/laravel-json-data/issues/60), [docs](docs/json-data.md#when-a-value-is-assigned)).
@@ -199,7 +201,8 @@ The JSON data of `folklore/laravel-folklore` 2.0.0-alpha.3, in its own package (
 
 - `JsonDataCast::MEDIAS_HANDLE`, kept for the code that read it in laravel-folklore. Removed in 2.0.
 
-[Unreleased]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.11...v1.x
+[Unreleased]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.12...v1.x
+[1.0.0-alpha.12]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.11...v1.0.0-alpha.12
 [1.0.0-alpha.11]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.10...v1.0.0-alpha.11
 [1.0.0-alpha.10]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.9...v1.0.0-alpha.10
 [1.0.0-alpha.9]: https://github.com/folkloreinc/laravel-json-data/compare/v1.0.0-alpha.8...v1.0.0-alpha.9
