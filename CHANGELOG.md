@@ -6,6 +6,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+### Fixed
+
+- Every read of a JSON attribute resolved its whole value again: the value was decoded, its paths flattened and every declared pattern matched, even when nothing changed, because Laravel keeps the result of a class cast only when it is an object. A page with blocks paid about 60 ms per read of `$page->data`. The resolved value is memoized per model and attribute now, and resolved again when an attribute or a loaded relation of the model changes, when it is saved, and when its references are loaded or synced. A declaration with a getter is still resolved on every read ([#86](https://github.com/folkloreinc/laravel-json-data/issues/86), [docs](docs/json-data.md#memoization)).
+
 ## [1.0.0-alpha.12] - 2026-12-04
 
 ### Breaking changes

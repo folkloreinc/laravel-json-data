@@ -69,6 +69,15 @@ class JsonDataCast implements CastsAttributes
     private static ?WeakMap $resolved = null;
 
     /**
+     * The value that `get()` returned, by model and attribute, before the pending values are
+     * put back: read again while the raw value, the model's attributes and its loaded
+     * relations are the same (#86).
+     *
+     * @var WeakMap<Model, array<string, array{raw: mixed, attributes: array<array-key, mixed>, relations: array<array-key, mixed>, value: mixed}>>|null
+     */
+    private static ?WeakMap $read = null;
+
+    /**
      * The model classes whose `saving` event prepares pending values, and whose `saved`
      * event syncs relations, by event dispatcher. Weak, so that a dispatcher that is
      * gone, and whose object id is reused, doesn't count.
@@ -106,6 +115,35 @@ class JsonDataCast implements CastsAttributes
      */
     public function get($model, $key, $value, $attributes)
     {
+        $read = self::readStore()[$model][$key] ?? null;
+        if (
+            is_null($read) ||
+            $read['raw'] !== $value ||
+            $read['attributes'] !== $attributes ||
+            $read['relations'] !== $model->getRelations()
+        ) {
+            $read = self::read($model, $key, $value, $attributes);
+        }
+
+        return self::withPendingValues($model, $key, $read['value']);
+    }
+
+    /**
+     * Resolves the value of a model's attribute, without its pending values, and keeps it for
+     * the next reads of the same raw value, attributes and loaded relations, unless a getter
+     * gave some of it.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     * @return array{raw: mixed, attributes: array<array-key, mixed>, relations: array<array-key, mixed>, value: mixed}
+     *
+     * @internal
+     */
+    protected static function read(Model $model, string $key, mixed $value, array $attributes): array
+    {
+        $rawValue = $value;
+        // A getter (`get`, a 1.x macro) may read anything: its value isn't kept
+        $keep = true;
+
         $value = ! empty($value) ? json_decode($value, true) : null;
 
         $relations = self::relations($model, $key, $value, $attributes);
@@ -123,7 +161,8 @@ class JsonDataCast implements CastsAttributes
                         $model,
                         $relation,
                         $pattern,
-                        $resolved
+                        $resolved,
+                        &$keep
                     ) {
                         $path = (string) $path;
                         if (
@@ -136,6 +175,7 @@ class JsonDataCast implements CastsAttributes
                         $relationName = self::relationName($model, $relation, $item, $path);
                         $getter = self::callback($model, $relation, $relationName, 'get');
                         if (isset($getter)) {
+                            $keep = false;
                             $newItem = $getter($item, $path, $model, $relation);
                             data_set($newValue, $path, $newItem);
 
@@ -174,10 +214,18 @@ class JsonDataCast implements CastsAttributes
                 }
             }
 
-            $value = self::withPendingValues($model, $key, $value);
         }
 
-        return $value;
+        $read = ['raw' => $rawValue, 'attributes' => $attributes, 'relations' => $model->getRelations(), 'value' => $value];
+        $kept = self::readStore()[$model] ?? [];
+        if ($keep) {
+            $kept[$key] = $read;
+        } else {
+            unset($kept[$key]);
+        }
+        self::readStore()[$model] = $kept;
+
+        return $read;
     }
 
     /**
@@ -222,6 +270,7 @@ class JsonDataCast implements CastsAttributes
         if (count($relations) > 0) {
             self::listen($model);
             self::forgetPending($model, $key);
+            self::forgetRead($model, $key);
             $rawStored = $model->getAttributes()[$key] ?? null;
             $stored = is_string($rawStored) && $rawStored !== '' ? json_decode($rawStored, true) : null;
 
@@ -746,6 +795,7 @@ class JsonDataCast implements CastsAttributes
         $models[$memoKey] = $resolved;
         $memo[$attribute] = ['raw' => $raw, 'models' => $models];
         self::resolvedStore()[$model] = $memo;
+        self::forgetRead($model, $attribute);
     }
 
     /**
@@ -876,7 +926,7 @@ class JsonDataCast implements CastsAttributes
         foreach (array_keys($relationsMap) as $relationName) {
             $model->unsetRelation($relationName);
         }
-        unset(self::resolvedStore()[$model]);
+        unset(self::resolvedStore()[$model], self::readStore()[$model]);
 
         $plans = [];
         foreach ($relationsMap as $relationName => $item) {
@@ -1010,6 +1060,7 @@ class JsonDataCast implements CastsAttributes
      */
     public static function syncSaved(Model $model): void
     {
+        unset(self::readStore()[$model]);
         $changed = self::changingStore()[$model] ?? null;
         unset(self::changingStore()[$model]);
         $changed ??= self::dirtyCastAttributes($model);
@@ -1919,6 +1970,21 @@ class JsonDataCast implements CastsAttributes
         }
     }
 
+    /** @internal */
+    protected static function forgetRead(Model $model, string $key): void
+    {
+        $read = self::readStore()[$model] ?? null;
+        if (is_null($read) || ! array_key_exists($key, $read)) {
+            return;
+        }
+        unset($read[$key]);
+        if (count($read) === 0) {
+            unset(self::readStore()[$model]);
+        } else {
+            self::readStore()[$model] = $read;
+        }
+    }
+
     /**
      * Puts the pending values back where they were assigned, until the model is saved.
      *
@@ -1955,5 +2021,13 @@ class JsonDataCast implements CastsAttributes
     private static function resolvedStore(): WeakMap
     {
         return self::$resolved ??= new WeakMap;
+    }
+
+    /**
+     * @return WeakMap<Model, array<string, array{raw: mixed, attributes: array<array-key, mixed>, relations: array<array-key, mixed>, value: mixed}>>
+     */
+    private static function readStore(): WeakMap
+    {
+        return self::$read ??= new WeakMap;
     }
 }
