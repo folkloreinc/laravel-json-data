@@ -85,12 +85,6 @@ parameters:
 			path: src/JsonDataCast.php
 
 		-
-			message: '#^Method Folklore\\JsonData\\JsonDataCast\:\:normalizeJsonDataRelations\(\) has parameter \$relations with no value type specified in iterable type array\|Illuminate\\Support\\Collection\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: src/JsonDataCast.php
-
-		-
 			message: '#^Method Folklore\\JsonData\\JsonDataCast\:\:normalizeJsonDataRelations\(\) return type with generic class Illuminate\\Support\\Collection does not specify its types\: TKey, TValue$#'
 			identifier: missingType.generics
 			count: 1

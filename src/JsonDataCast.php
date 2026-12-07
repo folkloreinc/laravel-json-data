@@ -623,6 +623,7 @@ class JsonDataCast implements CastsAttributes
                         $groups[$group]['identifiers'][] = $entry->identifier;
                         $groups[$group]['owners'][] = [$model, $raw, $entry->identifier];
                     } elseif (! is_null($entry->relation)) {
+                        $eager[$model::class] ??= ['models' => [], 'relations' => []];
                         $eager[$model::class]['models'][spl_object_id($model)] = $model;
                         $eager[$model::class]['relations'][$entry->relation] = true;
                     }
