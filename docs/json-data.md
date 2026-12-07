@@ -567,7 +567,18 @@ public function bodyMedia(): array
 
 ### Memoization
 
-The decoded and resolved value is memoized per model and column, keyed by the raw attribute. It is decoded and resolved again only when the raw attribute changes (`set()`, `fill()`, `refresh()`).
+The resolved value is memoized per model and attribute: a second read of `$model->data` returns it without decoding the JSON or matching the declared paths again ([#86](https://github.com/folkloreinc/laravel-json-data/issues/86)). Laravel keeps the result of a class cast only when it is an object, so the cast keeps its own. The value is resolved again when:
+
+- the raw attribute or any other attribute of the model changes: `set()`, `fill()`, `refresh()` with a changed row, `setRawAttributes()`;
+- a relation of the model is loaded, set or unset (`load()`, `setRelation()`, `refresh()`), since references of unmapped keys resolve through them;
+- the model is saved, or its references are loaded (`JsonData::load()`) or synced.
+
+The resolved models are memoized too, by the raw attribute: they are found again without a query while it is the same.
+
+- Values assigned and not saved yet are put back on each read, until the model is saved.
+- The memo is kept per model instance: another instance of the same row, or a clone, resolves its own value.
+- A declaration with a getter (`get`, or a 1.x macro through `callbacks`) resolves the value on every read, since a getter may read anything. Other callables of a declaration (`skip`, a callable `relation`) and the declarations hook are expected to depend only on the model and the value: one that reads something else, such as a static setting, isn't called again until the value is resolved again.
+- The models in the value are shared objects: a change made to one of them shows in the next read.
 
 ### Batch resolution
 
