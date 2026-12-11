@@ -77,6 +77,76 @@ class PathsTest extends TestCase
         $this->assertSame(['image', 'image.fr', 'image.en'], Paths::matching(['image.*', '**'], $data));
     }
 
+    public function test_the_paths_of_several_patterns_with_conditions_come_in_the_order_of_the_data()
+    {
+        $data = [
+            'blocks' => [
+                ['type' => 'image', 'media' => 'medias://1', 'items' => [['type' => 'image', 'image' => 'medias://2'], ['type' => 'text', 'image' => 'medias://3']]],
+                ['type' => 'text', 'media' => 'medias://4', 'items' => [['type' => 'image', 'image' => 'medias://5']]],
+            ],
+            'hero' => 'medias://6',
+        ];
+        $patterns = [
+            'hero',
+            new PathPattern('blocks.*.items.*.image', [['at' => 'blocks.*.items.*', 'key' => 'type', 'in' => ['image']]]),
+            new PathPattern('blocks.*.media', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]),
+        ];
+
+        $this->assertSame(['blocks.0.media', 'blocks.0.items.0.image', 'blocks.1.items.0.image', 'hero'], Paths::matching($patterns, $data));
+        $this->assertSame(['blocks.0.media', 'blocks.0.items.0.image', 'blocks.1.items.0.image', 'hero'], Paths::matching($patterns, $data, Paths::all($data)));
+    }
+
+    public function test_candidates_are_the_paths_that_a_pattern_matches_whatever_its_conditions()
+    {
+        $data = ['blocks' => [['type' => 'text', 'media' => 'medias://1', 'title' => 'A'], ['type' => 'image', 'media' => 'medias://2']], 'hero' => 'medias://3'];
+        $patterns = ['hero', new PathPattern('blocks.*.media', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]])];
+
+        $this->assertSame(['blocks.0.media', 'blocks.1.media', 'hero'], Paths::candidates($patterns, Paths::all($data)));
+        $this->assertSame([], Paths::candidates(['missing'], Paths::all($data)));
+    }
+
+    public function test_reducing_with_candidates_checks_the_conditions_on_the_data_so_far()
+    {
+        $data = ['blocks' => [['type' => 'text', 'media' => 'medias://1'], ['type' => 'image', 'media' => 'medias://2']]];
+        $retype = new PathPattern('blocks.*.type');
+        $media = new PathPattern('blocks.*.media', [['at' => 'blocks.*', 'key' => 'type', 'in' => ['image']]]);
+        $reduce = function (?array $paths) use ($data, $retype, $media): array {
+            $visited = [];
+            // An earlier pattern changes the value that the condition of a later one reads
+            $data = Paths::reduce([$retype], $data, fn ($data, $path, $type) => data_set($data, $path, $type === 'text' ? 'image' : 'text'), $paths);
+            Paths::reduce([$media], $data, function ($data, $path) use (&$visited) {
+                $visited[] = $path;
+
+                return $data;
+            }, $paths);
+
+            return $visited;
+        };
+
+        $this->assertSame(['blocks.0.media'], $reduce(Paths::all($data)));
+        $this->assertSame(['blocks.0.media'], $reduce(Paths::candidates([$retype, $media], Paths::all($data))));
+    }
+
+    public function test_a_path_on_which_the_expression_fails_doesnt_match()
+    {
+        $data = ['body' => ['a' => ['b' => ['c' => ['x' => 'medias://1']]]]];
+        $limit = ini_get('pcre.backtrack_limit');
+        $jit = ini_get('pcre.jit');
+        ini_set('pcre.backtrack_limit', '1');
+        ini_set('pcre.jit', '0');
+        try {
+            $paths = Paths::matching(['body.**.x'], $data);
+            $matches = (new PathPattern('body.**.x'))->matches('body.a.b.c.x', $data);
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $limit);
+            ini_set('pcre.jit', (string) $jit);
+        }
+
+        $this->assertSame([], $paths);
+        $this->assertFalse($matches);
+        $this->assertSame(['body.a.b.c.x'], Paths::matching(['body.**.x'], $data));
+    }
+
     public function test_the_keys_of_lists_and_of_objects_keyed_by_integers_are_kept()
     {
         $this->assertSame([0, 1], Paths::matching(['*'], ['a', 'b']));

@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\MorphOneOrMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
@@ -151,9 +152,12 @@ class JsonDataCast implements CastsAttributes
             $raw = $attributes[$key] ?? null;
             // The paths of the stored value, flattened once. Each pattern visits them, not the
             // value as the previous patterns left it: a flatten would walk the models they put
-            // in it as their arrays, once per pattern
-            $paths = Paths::all($value);
+            // in it as their arrays, once per pattern. Only those that a pattern's path matches
+            // are kept, since every pattern is matched twice: to resolve, then to replace
+            $paths = Paths::candidates(array_merge(...array_map(self::paths(...), $relations)), Paths::all($value));
             $resolved = self::resolveMappedReferences($model, $key, $raw, $value, $relations, $paths);
+            // The class each relation accepts, found once for the read, not once per reference
+            $acceptedClasses = [];
 
             foreach ($relations as $relation) {
                 foreach (self::paths($relation) as $pattern) {
@@ -162,7 +166,8 @@ class JsonDataCast implements CastsAttributes
                         $relation,
                         $pattern,
                         $resolved,
-                        &$keep
+                        &$keep,
+                        &$acceptedClasses
                     ) {
                         $path = (string) $path;
                         if (
@@ -191,7 +196,7 @@ class JsonDataCast implements CastsAttributes
                         }
 
                         if ($entry->isMapped()) {
-                            $related = self::acceptedClass($model, $relation, $relationName);
+                            $related = self::memoizedAcceptedClass($acceptedClasses, $model, $relation, $relationName);
                             if (is_null($related) || ! $entry->target?->accepts($related)) {
                                 if (self::isRecursive($pattern)) {
                                     return $newValue;
@@ -283,6 +288,8 @@ class JsonDataCast implements CastsAttributes
             // The paths of the assigned value, walked once, without reading the attributes of
             // the models in it, which are prepared at their own paths (#64)
             $paths = Paths::all($value, walkModels: false);
+            // The class each relation accepts, found once for the assignment, not once per reference
+            $acceptedClasses = [];
             foreach ($relations as $relation) {
                 foreach (self::paths($relation) as $pattern) {
                     $recursive = self::isRecursive($pattern);
@@ -290,7 +297,7 @@ class JsonDataCast implements CastsAttributes
                         mixed $newValue,
                         int|string $path,
                         mixed $item
-                    ) use ($model, $key, $relation, $recursive, $stored) {
+                    ) use ($model, $key, $relation, $recursive, $stored, &$acceptedClasses) {
                         $path = (string) $path;
                         if (
                             isset($relation['skip']) &&
@@ -315,7 +322,7 @@ class JsonDataCast implements CastsAttributes
                         }
                         $relationName = self::relationName($model, $relation, $item, $path);
                         // Already serialized, for instance data read raw and written back
-                        if (self::isAcceptedReference($model, $item, $relation, $relationName)) {
+                        if (self::acceptsReference($acceptedClasses, $model, $item, $relation, $relationName)) {
                             return $newValue;
                         }
                         if ($recursive && ! self::isModelOrUnwrappable($item)) {
@@ -332,7 +339,7 @@ class JsonDataCast implements CastsAttributes
 
                             return $newValue;
                         }
-                        if (is_null($item) || self::isAcceptedReference($model, $item, $relation, $relationName)) {
+                        if (is_null($item) || self::acceptsReference($acceptedClasses, $model, $item, $relation, $relationName)) {
                             data_set($newValue, $path, $item);
 
                             return $newValue;
@@ -341,7 +348,7 @@ class JsonDataCast implements CastsAttributes
                         if (self::defersPreparing($model)) {
                             self::addPending($model, $key, $path, $item, $relation, $relationName);
                             $previous = data_get($stored, $path);
-                            data_set($newValue, $path, self::isAcceptedReference($model, $previous, $relation, $relationName) ? $previous : null);
+                            data_set($newValue, $path, self::acceptsReference($acceptedClasses, $model, $previous, $relation, $relationName) ? $previous : null);
 
                             return $newValue;
                         }
@@ -1703,6 +1710,20 @@ class JsonDataCast implements CastsAttributes
      */
     protected static function isAcceptedReference(Model $model, mixed $item, array $relation, mixed $relationName): bool
     {
+        $acceptedClasses = [];
+
+        return self::acceptsReference($acceptedClasses, $model, $item, $relation, $relationName);
+    }
+
+    /**
+     * `isAcceptedReference()`, with the classes the relations accept found so far
+     * (`memoizedAcceptedClass()`).
+     *
+     * @param  array<string, class-string<Model>|null>  $acceptedClasses
+     * @param  array<string, mixed>  $relation
+     */
+    private static function acceptsReference(array &$acceptedClasses, Model $model, mixed $item, array $relation, mixed $relationName): bool
+    {
         if (! is_string($item) || ! is_string($relationName)) {
             return false;
         }
@@ -1713,7 +1734,7 @@ class JsonDataCast implements CastsAttributes
         if (! $entry->isMapped()) {
             return $relationName !== '' && $entry->key === $relationName;
         }
-        $related = self::acceptedClass($model, $relation, $relationName);
+        $related = self::memoizedAcceptedClass($acceptedClasses, $model, $relation, $relationName);
 
         return ! is_null($related) && (bool) $entry->target?->accepts($related);
     }
@@ -1808,6 +1829,36 @@ class JsonDataCast implements CastsAttributes
         $key = $relation['key'] ?? null;
 
         return is_string($key) ? JsonData::target($key)?->model : null;
+    }
+
+    /**
+     * The class that a declared path refers to (`acceptedClass()`), kept in the given array
+     * for the next references of the same relation, or of the same key without a relation:
+     * building the relation for each reference costs more than matching its path. The class
+     * of a morph-to relation depends on the model's attributes, which preparing a reference
+     * may change: it isn't kept.
+     *
+     * @param  array<string, class-string<Model>|null>  $memo
+     * @param  array<string, mixed>  $relation
+     * @return class-string<Model>|null
+     */
+    private static function memoizedAcceptedClass(array &$memo, Model $model, array $relation, string $relationName): ?string
+    {
+        $key = $relation['key'] ?? null;
+        $memoKey = $relationName !== '' ? 'relation:'.$relationName : 'key:'.(is_string($key) ? $key : '');
+        if (array_key_exists($memoKey, $memo)) {
+            return $memo[$memoKey];
+        }
+        if ($relationName === '' || ! method_exists($model, $relationName)) {
+            return $memo[$memoKey] = self::acceptedClass($model, $relation, $relationName);
+        }
+        $instance = $model->{$relationName}();
+        $related = $instance instanceof Relation ? $instance->getRelated()::class : null;
+        if (! $instance instanceof MorphTo) {
+            $memo[$memoKey] = $related;
+        }
+
+        return $related;
     }
 
     /**

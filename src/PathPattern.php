@@ -129,9 +129,36 @@ final class PathPattern
     public function matches(int|string $path, mixed $data): bool
     {
         $path = (string) $path;
-        if (preg_match($this->expression(), $path) !== 1) {
-            return false;
+
+        return preg_match($this->expression(), $path) === 1 && $this->meets($path, $data);
+    }
+
+    /**
+     * The paths of the data that match the pattern, and whose values at its conditions meet
+     * them, with their keys in the given list: one regular expression filters the whole list
+     * (`preg_grep()`), instead of a call to `matches()` per path.
+     *
+     * @param  array<int, int|string>  $paths
+     * @return array<int, int|string>
+     *
+     * @internal
+     */
+    public function filter(array $paths, mixed $data): array
+    {
+        // A path on which the expression fails (a backtrack limit) isn't given, as `matches()`
+        $matching = array_intersect_key($paths, preg_grep($this->expression(), $paths) ?: []);
+        if (count($this->conditions) === 0) {
+            return $matching;
         }
+
+        return array_filter($matching, fn (int|string $path) => $this->meets((string) $path, $data));
+    }
+
+    /**
+     * Whether the values at the conditions of a path that matches the pattern meet them.
+     */
+    private function meets(string $path, mixed $data): bool
+    {
         if (count($this->conditions) === 0) {
             return true;
         }

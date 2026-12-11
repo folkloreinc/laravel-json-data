@@ -53,5 +53,6 @@ A tag that fails the checks publishes nothing: delete it (`git push origin :refs
 - Most fixtures declare their JSON columns through `JsonData::declareUsing()` (`tests/DeclaresJsonData.php`, registered in `tests/TestCase.php`), as laravel-folklore's adapter does. `tests/Feature/Fixtures/Offer.php` declares its column with a schema (`JsonDataSchemaTest`).
 - Format code: `composer format` (Laravel Pint, `laravel` preset); check it with `composer lint`.
 - Static analysis: `composer analyse` (Larastan at the maximum level). The errors of the code that came from laravel-folklore 1.x are listed in `phpstan-baseline.neon`: never add new errors to it, fix them instead. New code passes the maximum level without a baseline entry.
+- Benchmark: `composer bench` times the cast's reads, loads, syncs and assignments on a page of nested blocks (`benchmarks/JsonDataCastBench.php`, not run by CI). Give the medians before and after in a pull request that changes how paths are matched.
 - CI (GitHub Actions): `.github/workflows/tests.yml` runs the tests on PHP 8.3 to 8.5 × Laravel 12 and 13 with SQLite, and on PHP 8.4 × Laravel 12 and 13 with MySQL 8.4 and with PostgreSQL 17 (the fixtures' JSON columns are `jsonb` there); `.github/workflows/code-quality.yml` runs `composer validate`, Pint and Larastan.
-- Layout: `src` (PSR-4, namespace `Folklore\JsonData\`), `tests`, `docs`.
+- Layout: `src` (PSR-4, namespace `Folklore\JsonData\`), `tests`, `benchmarks`, `docs`.
