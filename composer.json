@@ -51,7 +51,8 @@
         "test": "phpunit",
         "format": "pint",
         "lint": "pint --test",
-        "analyse": "phpstan analyse --memory-limit=2G"
+        "analyse": "phpstan analyse --memory-limit=2G",
+        "bench": "phpunit benchmarks/JsonDataCastBench.php"
     },
     "extra": {
         "branch-alias": {

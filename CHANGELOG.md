@@ -6,6 +6,10 @@ The package is released in pre-releases, tagged `v1.0.0-alpha.N`, then `beta.N` 
 
 ## [Unreleased]
 
+### Changed
+
+- Reading, loading, syncing and assigning a JSON attribute match its paths faster, with the same results. Each declared pattern filters every path of the value with one call to `preg_grep()`, instead of one `preg_match()` per path and pattern; a read matches every pattern against the paths that one of them matches, instead of every path twice; and the class that a relation accepts is found once per read or assignment, instead of building the relation for each reference. On a page of 20 blocks (about 1,300 paths, 12 patterns), the first read of `data` takes 1.7 ms instead of 5.6 ms, and `JsonData::load()` 1.3 ms instead of 2.6 ms. `composer bench` runs the benchmark ([#86](https://github.com/folkloreinc/laravel-json-data/issues/86)).
+
 ## [1.0.0-alpha.13] - 2026-12-08
 
 ### Fixed

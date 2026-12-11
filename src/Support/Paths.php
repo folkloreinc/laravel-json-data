@@ -23,6 +23,13 @@ final class Paths
     private static int $walks = 0;
 
     /**
+     * The regular expression of each pattern (`expression()`), compiled once.
+     *
+     * @var array<string, string>
+     */
+    private static array $expressions = [];
+
+    /**
      * Calls the reducer for each path of the data that matches one of the patterns, in
      * turn, with the data so far, the path and its value in the data so far. The paths
      * are those of the data it is given, or the given paths (`Paths::all()` of the data
@@ -62,19 +69,42 @@ final class Paths
      */
     public static function matching(array $patterns, mixed $data, ?array $paths = null): array
     {
-        $compiled = array_map(PathPattern::from(...), array_values($patterns));
+        $paths ??= self::all($data);
         $matching = [];
-        foreach ($paths ?? self::all($data) as $path) {
-            foreach ($compiled as $pattern) {
-                if ($pattern->matches($path, $data)) {
-                    $matching[] = $path;
-
-                    break;
-                }
-            }
+        // Each pattern filters the whole list at once; the paths keep their index in it, so
+        // that those of several patterns come back in the order of the data, each once
+        foreach ($patterns as $pattern) {
+            $matching += PathPattern::from($pattern)->filter($paths, $data);
+        }
+        if (count($patterns) > 1) {
+            ksort($matching);
         }
 
-        return $matching;
+        return array_values($matching);
+    }
+
+    /**
+     * The paths whose path matches one of the patterns, whatever the values at their
+     * conditions, in their order. Given to `matching()` or `reduce()` with any of these
+     * patterns instead of every path of the data, they give the same paths, since a path
+     * that matches a pattern is among them, but there are fewer to match. The conditions are
+     * left to `matching()`: the values they read may change between two reduces.
+     *
+     * @param  array<array-key, string|PathPattern>  $patterns
+     * @param  list<int|string>  $paths
+     * @return list<int|string>
+     *
+     * @internal
+     */
+    public static function candidates(array $patterns, array $paths): array
+    {
+        $candidates = [];
+        foreach ($patterns as $pattern) {
+            $candidates += array_intersect_key($paths, preg_grep(self::expression(is_string($pattern) ? $pattern : $pattern->path), $paths) ?: []);
+        }
+        ksort($candidates);
+
+        return array_values($candidates);
     }
 
     /**
@@ -82,6 +112,11 @@ final class Paths
      * without a dot, and the rest of the pattern matches literally.
      */
     public static function expression(string $pattern): string
+    {
+        return self::$expressions[$pattern] ??= self::compile($pattern);
+    }
+
+    private static function compile(string $pattern): string
     {
         $quoted = preg_quote(str_replace(['**', '*'], ['__full_wildcard__', '__wildcard__'], $pattern), '/');
 
